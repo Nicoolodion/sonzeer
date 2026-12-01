@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths:
+      - "Server/**"
+      - "deploy/**"
+      - ".github/workflows/server.yml"
   pull_request:
     paths:
       - "Server/**"

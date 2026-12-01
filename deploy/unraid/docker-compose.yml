@@ -34,6 +34,9 @@ services:
 
   slskd:
     image: slskd/slskd:latest
+    # Match the UID/GID of the server so downloaded files can be moved and
+    # cleaned up by the acquisition pipeline.
+    user: "1000:1000"
     restart: unless-stopped
     environment:
       - SLSKD_SLSK_USERNAME=${SLSK_USER:-sonzeer}
