@@ -14,4 +14,3 @@ ignore = [
   "RUSTSEC-2026-0459",
   "RUSTSEC-2023-0071",
 ]
-warn_unused_ignores = true
