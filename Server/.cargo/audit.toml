@@ -1,0 +1,17 @@
+[advisories]
+# These advisories are reported against crates that Cargo.lock resolves for
+# optional database/JWT backends, but `cargo tree --target all -i <crate>`
+# shows they are not part of the compiled feature graph:
+#
+# - libsqlite3-sys (RUSTSEC-2026-0459) is pulled into Cargo.lock by
+#   sqlx-macros' optional SQLite backend. Sonzeer builds with the PostgreSQL
+#   feature only.
+# - rsa (RUSTSEC-2023-0071) is pulled in by the unused sqlx-mysql backend and
+#   by jsonwebtoken's optional RSA/PEM support. Sonzeer signs JWTs with HS256.
+#
+# Re-check these when upgrading sqlx or jsonwebtoken.
+ignore = [
+  "RUSTSEC-2026-0459",
+  "RUSTSEC-2023-0071",
+]
+warn_unused_ignores = true
