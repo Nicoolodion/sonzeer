@@ -7,6 +7,11 @@
 # GHCR. Unraid's Compose Manager "Update Stack" pulls before recreating, and
 # `pull_policy: always` makes a plain `docker compose up -d` pull too, so a new
 # `latest` image is picked up without touching this file.
+#
+# slskd runs inside gluetun's network namespace. ProtonVPN provides a dynamic
+# forwarded port via NAT-PMP; slskd's native gluetun integration asks gluetun
+# for that port and listens on it, so peers can connect to the VPN IP instead
+# of the home IP.
 
 name: sonzeer
 
@@ -32,40 +37,80 @@ services:
         max-file: "3"
     networks: [sonzeer]
 
-  slskd:
-    image: slskd/slskd:latest
-    # Match the UID/GID of the server so downloaded files can be moved and
-    # cleaned up by the acquisition pipeline.
-    user: "1000:1000"
+  gluetun:
+    image: qmcgaw/gluetun:latest
     restart: unless-stopped
+    pull_policy: always
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
     environment:
-      - SLSKD_SLSK_USERNAME=${SLSK_USER:-sonzeer}
-      - SLSKD_SLSK_PASSWORD=${SLSK_PASS:?set SLSK_PASS in .env}
-      - SLSKD_SLSK_LISTEN_PORT=${SLSKD_LISTEN_PORT:-50300}
-      - SLSKD_REMOTE_CONFIGURATION=false
-      - SLSKD_NO_AUTH=true
-      - SLSKD_SHARED_DIR=/app/share
-    volumes:
-      # Soulseek downloads land in ./data/slskd/downloads. The server reads the
-      # same files through its own /data mount.
-      - ./data/slskd:/app
-    ports:
-      # Incoming Soulseek connections. Forward this TCP port in your router
-      # for better upload slots. The slskd API stays on the Compose network.
-      - "${SLSKD_LISTEN_PORT:-50300}:${SLSKD_LISTEN_PORT:-50300}/tcp"
+      VPN_SERVICE_PROVIDER: protonvpn
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY: ${PROTONVPN_WIREGUARD_PRIVATE_KEY:?set PROTONVPN_WIREGUARD_PRIVATE_KEY in .env}
+      SERVER_COUNTRIES: ${PROTONVPN_SERVER_COUNTRIES:-Germany}
+      # Only pick servers that support Proton's port forwarding.
+      PORT_FORWARD_ONLY: "on"
+      # Proton assigns a random forwarded port via NAT-PMP.
+      VPN_PORT_FORWARDING: "on"
+      # slskd polls this control server for the forwarded port.
+      HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"apikey","apikey":"${GLUETUN_API_KEY:?set GLUETUN_API_KEY in .env}"}'
+      # Let the server reach slskd's web API over the Compose bridge without
+      # opening that (unauthenticated) API on the VPN or LAN interfaces.
+      FIREWALL_INPUT_SUBNET: ${SONZEER_SUBNET:-172.30.0.0/16}
+    networks: [sonzeer]
     healthcheck:
-      # Informational only; the server never blocks startup on slskd.
-      test: ["CMD-SHELL", "wget -qO- http://localhost:5030/api/v0/server 2>/dev/null | grep -q isLoggedIn || exit 1"]
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
       interval: 30s
-      timeout: 5s
-      retries: 5
+      timeout: 10s
+      retries: 3
       start_period: 30s
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
-    networks: [sonzeer]
+
+  slskd:
+    image: slskd/slskd:latest
+    # Match the UID/GID of the server so downloaded files can be moved and
+    # cleaned up by the acquisition pipeline.
+    user: "1000:1000"
+    restart: unless-stopped
+    # Share gluetun's network namespace: all slskd traffic leaves via the VPN.
+    network_mode: "service:gluetun"
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      - SLSKD_SLSK_USERNAME=${SLSK_USER:-sonzeer}
+      - SLSKD_SLSK_PASSWORD=${SLSK_PASS:?set SLSK_PASS in .env}
+      - SLSKD_REMOTE_CONFIGURATION=false
+      - SLSKD_NO_AUTH=true
+      - SLSKD_SHARED_DIR=/app/share
+      # Ask gluetun for the Proton-assigned forwarded port and use it as the
+      # Soulseek listening port. This avoids advertising an unforwarded port.
+      - SLSKD_VPN=true
+      - SLSKD_VPN_PORT_FORWARDING=true
+      - SLSKD_VPN_GLUETUN_URL=http://localhost:8000
+      - SLSKD_VPN_GLUETUN_API_KEY=${GLUETUN_API_KEY:?set GLUETUN_API_KEY in .env}
+    volumes:
+      # Soulseek downloads land in ./data/slskd/downloads. The server reads the
+      # same files through its own /data mount.
+      - ./data/slskd:/app
+    healthcheck:
+      # Informational only; the server never blocks startup on slskd.
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5030/api/v0/server 2>/dev/null | grep -q isLoggedIn || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   server:
     image: ghcr.io/nicoolodion/sonzeer-server:${SONZEER_IMAGE_TAG:-latest}
@@ -75,7 +120,8 @@ services:
     env_file: .env
     environment:
       SONZEER_DATABASE_URL: postgres://sonzeer:${POSTGRES_PASSWORD}@db:5432/sonzeer
-      SONZEER_SLSKD_URL: http://slskd:5030/api/v0
+      # slskd shares gluetun's netns, so its API is reachable on gluetun.
+      SONZEER_SLSKD_URL: http://gluetun:5030/api/v0
       SONZEER_SLSKD_DOWNLOADS_DIR: /data/slskd/downloads
     depends_on:
       db:
@@ -101,3 +147,6 @@ volumes:
 networks:
   sonzeer:
     driver: bridge
+    ipam:
+      config:
+        - subnet: ${SONZEER_SUBNET:-172.30.0.0/16}
