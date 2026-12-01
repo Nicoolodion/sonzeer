@@ -11,7 +11,7 @@ use crate::auth::tokens::verify_access_token;
 use crate::error::AppError;
 use crate::state::AppState;
 
-pub const SERVER_PASSWORD_HEADER: &str = "x-sonzzer-server-password";
+pub const SERVER_PASSWORD_HEADER: &str = "x-sonzeer-server-password";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {

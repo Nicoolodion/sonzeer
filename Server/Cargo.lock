@@ -2012,7 +2012,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sonzzer"
+name = "sonzeer"
 version = "0.1.0"
 dependencies = [
  "anyhow",

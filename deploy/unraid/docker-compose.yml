@@ -1,0 +1,100 @@
+# Production Compose stack for Unraid.
+#
+# This file is deployed at /mnt/user/appdata/sonzeer/docker-compose.yml.
+# The matching .env lives next to it and is intentionally not committed.
+#
+# The API image is built by .github/workflows/server.yml and published to
+# GHCR. Unraid's Compose Manager "Update Stack" pulls before recreating, and
+# `pull_policy: always` makes a plain `docker compose up -d` pull too, so a new
+# `latest` image is picked up without touching this file.
+
+name: sonzeer
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sonzeer
+      POSTGRES_USER: sonzeer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonzeer -d sonzeer"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [sonzeer]
+
+  slskd:
+    image: slskd/slskd:latest
+    restart: unless-stopped
+    environment:
+      - SLSKD_SLSK_USERNAME=${SLSK_USER:-sonzeer}
+      - SLSKD_SLSK_PASSWORD=${SLSK_PASS:?set SLSK_PASS in .env}
+      - SLSKD_SLSK_LISTEN_PORT=${SLSKD_LISTEN_PORT:-50300}
+      - SLSKD_REMOTE_CONFIGURATION=false
+      - SLSKD_NO_AUTH=true
+      - SLSKD_SHARED_DIR=/app/share
+    volumes:
+      # Soulseek downloads land in ./data/slskd/downloads. The server reads the
+      # same files through its own /data mount.
+      - ./data/slskd:/app
+    ports:
+      # Incoming Soulseek connections. Forward this TCP port in your router
+      # for better upload slots. The slskd API stays on the Compose network.
+      - "${SLSKD_LISTEN_PORT:-50300}:${SLSKD_LISTEN_PORT:-50300}/tcp"
+    healthcheck:
+      # Informational only; the server never blocks startup on slskd.
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5030/api/v0/server 2>/dev/null | grep -q isLoggedIn || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [sonzeer]
+
+  server:
+    image: ghcr.io/nicoolodion/sonzeer-server:${SONZEER_IMAGE_TAG:-latest}
+    # Update Stack / docker compose up -d always checks GHCR for a newer tag.
+    pull_policy: always
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      SONZEER_DATABASE_URL: postgres://sonzeer:${POSTGRES_PASSWORD}@db:5432/sonzeer
+      SONZEER_SLSKD_URL: http://slskd:5030/api/v0
+      SONZEER_SLSKD_DOWNLOADS_DIR: /data/slskd/downloads
+    depends_on:
+      db:
+        condition: service_healthy
+      # service_started: the server retries slskd and reports via `doctor`.
+      slskd:
+        condition: service_started
+    volumes:
+      - ./data:/data
+    ports:
+      - "${SONZEER_PORT:-8080}:8080"
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [sonzeer]
+
+volumes:
+  db-data:
+
+networks:
+  sonzeer:
+    driver: bridge

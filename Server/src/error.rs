@@ -163,7 +163,7 @@ impl IntoResponse for AppError {
         }
 
         let body = ProblemDetails {
-            type_uri: format!("https://sonzzer.local/problems/{code}"),
+            type_uri: format!("https://sonzeer.local/problems/{code}"),
             title: title.to_string(),
             status: status.as_u16(),
             detail,
@@ -196,7 +196,7 @@ pub fn json_body_error(err: impl std::fmt::Display) -> AppError {
 /// A problem-details body usable outside the error type (e.g. in tests).
 pub fn problem_body(code: &str, status: StatusCode, detail: &str) -> serde_json::Value {
     json!({
-        "type": format!("https://sonzzer.local/problems/{code}"),
+        "type": format!("https://sonzeer.local/problems/{code}"),
         "title": code,
         "status": status.as_u16(),
         "detail": detail,

@@ -16,6 +16,50 @@ pub struct Pagination {
     pub offset: i64,
 }
 
+/// Sort order for track listings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrackOrder {
+    /// Search relevance when a query is present, newest catalog rows first.
+    #[default]
+    Relevance,
+    /// Most recently added to the caller's library first.
+    AddedAt,
+    /// Alphabetical by normalized title.
+    Title,
+    /// Alphabetical by artist, then title.
+    Artist,
+}
+
+impl TrackOrder {
+    /// Parse the `sort` query parameter. Unknown values fall back to
+    /// `default`, so an old client can never get a 400 from a typo.
+    pub fn parse(value: Option<&str>, default: Self) -> Self {
+        match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("added_at") | Some("recent") | Some("recently_added") => Self::AddedAt,
+            Some("title") => Self::Title,
+            Some("artist") => Self::Artist,
+            Some("relevance") => Self::Relevance,
+            _ => default,
+        }
+    }
+
+    fn order_clause(self) -> &'static str {
+        match self {
+            Self::Relevance => {
+                "ORDER BY CASE WHEN $2::text IS NULL THEN 0 \
+                 ELSE similarity(t.normalized_title, $2) END DESC, t.created_at DESC"
+            }
+            Self::AddedAt => {
+                "ORDER BY ul.added_at DESC NULLS LAST, t.created_at DESC"
+            }
+            Self::Title => "ORDER BY t.normalized_title ASC NULLS LAST, t.created_at DESC",
+            Self::Artist => {
+                "ORDER BY ar.name ASC NULLS LAST, t.normalized_title ASC NULLS LAST, t.created_at DESC"
+            }
+        }
+    }
+}
+
 impl Pagination {
     pub fn parse(limit: Option<i64>, cursor: Option<&str>) -> Self {
         let limit = limit.unwrap_or(50).clamp(1, 100);
@@ -129,6 +173,8 @@ pub async fn list_tracks(
     album_id: Option<Uuid>,
     has_audio: Option<bool>,
     entitled_only: bool,
+    favorites_only: bool,
+    order: TrackOrder,
     page: Pagination,
 ) -> Result<Vec<TrackDto>, AppError> {
     let folded = q.map(fold).filter(|s| !s.is_empty());
@@ -141,9 +187,10 @@ pub async fn list_tracks(
            AND ($5::bool IS NULL OR ($5 AND best.quality_tier IS NOT NULL)
                 OR (NOT $5 AND best.quality_tier IS NULL))
            AND (NOT $6::bool OR ul.track_id IS NOT NULL)
-         ORDER BY CASE WHEN $2::text IS NULL THEN 0 ELSE similarity(t.normalized_title, $2) END DESC,
-                  t.created_at DESC
-         LIMIT $7 OFFSET $8"
+           AND (NOT $9::bool OR COALESCE(ul.is_favorite, false))
+         {}
+         LIMIT $7 OFFSET $8",
+        order.order_clause()
     );
     let rows = sqlx::query_as::<_, TrackRow>(&sql)
         .bind(user_id)
@@ -154,6 +201,7 @@ pub async fn list_tracks(
         .bind(entitled_only)
         .bind(page.limit)
         .bind(page.offset)
+        .bind(favorites_only)
         .fetch_all(&state.db)
         .await?;
     Ok(rows.iter().map(TrackRow::dto).collect())
@@ -334,7 +382,19 @@ pub async fn search_all(
     };
     let want = |name: &str| types.is_empty() || types.iter().any(|t| t == name);
     let tracks = if want("tracks") {
-        list_tracks(state, user_id, Some(q), None, None, None, false, page).await?
+        list_tracks(
+            state,
+            user_id,
+            Some(q),
+            None,
+            None,
+            None,
+            false,
+            false,
+            TrackOrder::Relevance,
+            page,
+        )
+        .await?
     } else {
         Vec::new()
     };

@@ -10,7 +10,7 @@ RUN cargo build --release --locked
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    SONZZER_DATA_DIR=/data
+    SONZEER_DATA_DIR=/data
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -22,11 +22,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && pip install --no-cache-dir --break-system-packages yt-dlp \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin sonzzer \
+RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin sonzeer \
     && mkdir -p /data \
-    && chown -R sonzzer:sonzzer /data
+    && chown -R sonzeer:sonzeer /data
 
-COPY --from=builder /build/target/release/sonzzer /usr/local/bin/sonzzer
+COPY --from=builder /build/target/release/sonzeer /usr/local/bin/sonzeer
 
 USER 1000:1000
 WORKDIR /data
@@ -36,5 +36,5 @@ EXPOSE 8080
 HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --retries=5 \
     CMD curl -fsS http://127.0.0.1:8080/health/live || exit 1
 
-ENTRYPOINT ["sonzzer"]
+ENTRYPOINT ["sonzeer"]
 CMD ["serve"]

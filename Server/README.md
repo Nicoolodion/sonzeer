@@ -1,4 +1,4 @@
-# Sonzzer Server
+# Sonzeer Server
 
 Single Rust service (Axum + SQLx/PostgreSQL) that owns accounts, a shared music
 catalog, private libraries, playlists, acquisition (slskd/Soulseek → free
@@ -16,7 +16,7 @@ cd Server
 cp .env.example .env
 # edit .env: JWT secret, DB password, Soulseek password, instance password
 
-# Generate an admin password hash and paste it into SONZZER_ADMIN_PASSWORD_HASH
+# Generate an admin password hash and paste it into SONZEER_ADMIN_PASSWORD_HASH
 docker compose run --rm server admin hash-password
 
 docker compose up -d --build
@@ -31,11 +31,11 @@ First login:
 
 ```bash
 curl -sS http://localhost:8080/api/v1/connect \
-  -H "X-Sonzzer-Server-Password: $SONZZER_SERVER_PASSWORD"
+  -H "X-Sonzeer-Server-Password: $SONZEER_SERVER_PASSWORD"
 
 curl -sS http://localhost:8080/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -H "X-Sonzzer-Server-Password: $SONZZER_SERVER_PASSWORD" \
+  -H "X-Sonzeer-Server-Password: $SONZEER_SERVER_PASSWORD" \
   -d '{"username":"admin","password":"..."}'
 ```
 
@@ -47,23 +47,23 @@ cargo test --all
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 
-export SONZZER_DATABASE_URL=postgres://sonzzer:sonzzer@localhost/sonzzer
-export SONZZER_JWT_SECRET=$(openssl rand -base64 48)
-./target/release/sonzzer migrate
-./target/release/sonzzer serve
+export SONZEER_DATABASE_URL=postgres://sonzeer:sonzeer@localhost/sonzeer
+export SONZEER_JWT_SECRET=$(openssl rand -base64 48)
+./target/release/sonzeer migrate
+./target/release/sonzeer serve
 ```
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `sonzzer serve --role all\|api\|worker` | API and/or worker pool |
-| `sonzzer worker` | workers only |
-| `sonzzer migrate` | apply migrations under a Postgres advisory lock |
-| `sonzzer admin hash-password` | argon2id hash for env secrets |
-| `sonzzer admin create --username admin` | provision an account from the CLI |
-| `sonzzer doctor` | DB, storage, slskd, ffmpeg, yt-dlp, Spotify checks |
-| `sonzzer openapi` | print the OpenAPI contract |
+| `sonzeer serve --role all\|api\|worker` | API and/or worker pool |
+| `sonzeer worker` | workers only |
+| `sonzeer migrate` | apply migrations under a Postgres advisory lock |
+| `sonzeer admin hash-password` | argon2id hash for env secrets |
+| `sonzeer admin create --username admin` | provision an account from the CLI |
+| `sonzeer doctor` | DB, storage, slskd, ffmpeg, yt-dlp, Spotify checks |
+| `sonzeer openapi` | print the OpenAPI contract |
 
 ## How it fits together
 
@@ -97,7 +97,7 @@ client ──HTTPS/JSON+SSE──> nginx ──> Axum API ──> PostgreSQL
 3. Free tier: Jamendo and Internet Archive (scored, thresholded).
 4. Lossy tier (config-gated): yt-dlp; always labelled `transcoded`.
 5. Verify with ffprobe + full ffmpeg decode; reject duration drift
-   > `SONZZER_MAX_DURATION_DRIFT_SEC`.
+   > `SONZEER_MAX_DURATION_DRIFT_SEC`.
 6. Normalize APE/WavPack/ALAC/AIFF/WAV to real FLAC; lossy sources become
    16-bit FLAC.
 7. Tag and embed cover, move atomically into `music/`, insert `audio_files`.
@@ -123,7 +123,7 @@ fixtures ported from the PoC (`src/acquisition/scoring.rs`,
 - No uploads, no on-the-fly transcoding, no HLS/DASH, no S3 (the `Storage`
   trait reserves the seam).
 - SQLx queries are runtime-checked, so `.sqlx` offline metadata is not needed;
-  DB integration tests need `SONZZER_TEST_DATABASE_URL` (not run in CI here).
+  DB integration tests need `SONZEER_TEST_DATABASE_URL` (not run in CI here).
 - `cargo audit` and `docker compose` were not run in the implementation
   environment (no Docker or audit tool installed); CI runs them.
 - Spotify import/push, yt-dlp and the Jamendo/Archive tiers are implemented

@@ -1,5 +1,5 @@
 //! Round-robin pool over multiple slskd nodes. A single URL behaves exactly
-//! like one client, so this is an optional scaling knob (`SONZZER_SLSKD_URLS`).
+//! like one client, so this is an optional scaling knob (`SONZEER_SLSKD_URLS`).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

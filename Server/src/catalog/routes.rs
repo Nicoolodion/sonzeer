@@ -6,7 +6,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::acquisition::identity::DeezerOracle;
+use crate::acquisition::identity::{DeezerOracle, Track as CanonicalTrack};
 use crate::auth::extractors::AuthUser;
 use crate::catalog::{covers, search, AlbumDto, ArtistDto, AudioVariantDto, TrackDto};
 use crate::error::{ApiResult, AppError};
@@ -41,6 +41,7 @@ pub struct TrackQuery {
     pub album_id: Option<Uuid>,
     pub has_audio: Option<bool>,
     pub entitled: Option<bool>,
+    pub sort: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<String>,
 }
@@ -149,6 +150,92 @@ pub async fn search_remote(
     }))
 }
 
+/// Candidate metadata from a remote provider (Deezer today).
+///
+/// `resolve` turns one of these into a catalog track so the client can then
+/// preview, save or add it to a playlist. Every field except `title` is
+/// optional; identity falls back to normalized title/artist/duration.
+#[derive(Debug, Deserialize)]
+pub struct ResolveRequest {
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub duration: f64,
+    #[serde(default)]
+    pub isrc: String,
+    #[serde(default)]
+    pub deezer_id: Option<i64>,
+    #[serde(default)]
+    pub cover: String,
+    #[serde(default)]
+    pub track_no: Option<i32>,
+    #[serde(default)]
+    pub year: String,
+}
+
+pub async fn resolve_track(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<ResolveRequest>,
+) -> ApiResult<Json<TrackDto>> {
+    let canonical = body.into_canonical()?;
+    let key = format!("search:{}", user.id);
+    if !state
+        .limiter
+        .check(&key, 60, std::time::Duration::from_secs(60))
+        .await
+    {
+        return Err(AppError::RateLimited {
+            retry_after_secs: 60,
+        });
+    }
+
+    let track_id = crate::catalog::match_or_create(&state.db, &canonical).await?;
+    let track = search::get_track(&state, user.id, track_id)
+        .await?
+        .ok_or_else(|| AppError::internal("resolved track disappeared"))?;
+    Ok(Json(track))
+}
+
+impl ResolveRequest {
+    /// Validate and normalize a remote candidate into the catalog identity
+    /// type. Idempotent and side-effect free so it can be unit tested.
+    pub fn into_canonical(self) -> ApiResult<CanonicalTrack> {
+        let title = self.title.trim();
+        if title.is_empty() {
+            return Err(AppError::validation("title is required"));
+        }
+        if title.chars().count() > 512 {
+            return Err(AppError::validation("title is too long"));
+        }
+        let duration = if self.duration.is_finite() && self.duration > 0.0 {
+            self.duration
+        } else {
+            0.0
+        };
+        Ok(CanonicalTrack {
+            title: title.to_string(),
+            artist: self.artist.trim().to_string(),
+            album: self.album.trim().to_string(),
+            duration,
+            isrc: self.isrc.trim().to_string(),
+            track_no: self.track_no,
+            year: self.year.trim().to_string(),
+            deezer_id: self.deezer_id,
+            cover: self.cover.trim().to_string(),
+            source: if self.deezer_id.is_some() {
+                "deezer".to_string()
+            } else {
+                "text".to_string()
+            },
+            ..Default::default()
+        })
+    }
+}
+
 pub async fn list_tracks(
     State(state): State<AppState>,
     user: AuthUser,
@@ -163,6 +250,8 @@ pub async fn list_tracks(
         query.album_id,
         query.has_audio,
         query.entitled.unwrap_or(false),
+        false,
+        search::TrackOrder::parse(query.sort.as_deref(), search::TrackOrder::Relevance),
         page,
     )
     .await?;
@@ -296,6 +385,8 @@ pub async fn album_tracks(
         Some(album_id),
         None,
         false,
+        false,
+        search::TrackOrder::Relevance,
         page,
     )
     .await?;
@@ -354,6 +445,8 @@ pub async fn artist_tracks(
         None,
         None,
         false,
+        false,
+        search::TrackOrder::Relevance,
         page,
     )
     .await?;
@@ -494,6 +587,7 @@ pub fn routes() -> Router<AppState> {
         .route("/search", get(search_local))
         .route("/search/remote", get(search_remote))
         .route("/tracks", get(list_tracks))
+        .route("/tracks/resolve", post(resolve_track))
         .route("/tracks/{track_id}", get(get_track))
         .route("/tracks/{track_id}/audio", get(track_audio))
         .route("/tracks/{track_id}/cover", get(track_cover))
@@ -521,4 +615,96 @@ async fn track_audio(
 ) -> ApiResult<Json<Vec<AudioVariantDto>>> {
     require_track_exists(&state, track_id).await?;
     Ok(Json(track_audio_variants(&state, user.id, track_id).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ResolveRequest;
+    use crate::catalog::search::TrackOrder;
+
+    fn resolve(
+        title: &str,
+        artist: &str,
+        album: &str,
+        duration: f64,
+        isrc: &str,
+        deezer_id: Option<i64>,
+    ) -> ResolveRequest {
+        ResolveRequest {
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album: album.to_string(),
+            duration,
+            isrc: isrc.to_string(),
+            deezer_id,
+            cover: " https://cdn.example/cover.jpg ".to_string(),
+            track_no: Some(3),
+            year: " 2024 ".to_string(),
+        }
+    }
+
+    #[test]
+    fn canonical_trims_and_keeps_provider_metadata() {
+        let canonical = resolve(
+            "  Schwarz  ",
+            " Stahlmann ",
+            " Adamant ",
+            190.2,
+            "deu601304617",
+            Some(90598833),
+        )
+        .into_canonical()
+        .expect("valid");
+        assert_eq!(canonical.title, "Schwarz");
+        assert_eq!(canonical.artist, "Stahlmann");
+        assert_eq!(canonical.album, "Adamant");
+        assert_eq!(canonical.duration, 190.2);
+        assert_eq!(canonical.isrc, "deu601304617");
+        assert_eq!(canonical.deezer_id, Some(90598833));
+        assert_eq!(canonical.cover, "https://cdn.example/cover.jpg");
+        assert_eq!(canonical.track_no, Some(3));
+        assert_eq!(canonical.year, "2024");
+        assert_eq!(canonical.source, "deezer");
+    }
+
+    #[test]
+    fn canonical_rejects_empty_title() {
+        let err = resolve("   ", "artist", "", 10.0, "", None)
+            .into_canonical()
+            .expect_err("empty title must fail");
+        assert_eq!(err.status(), axum::http::StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn canonical_normalizes_bad_duration_and_source() {
+        let canonical = resolve("Song", "Artist", "", f64::NAN, "", None)
+            .into_canonical()
+            .expect("valid");
+        assert_eq!(canonical.duration, 0.0);
+        assert_eq!(canonical.source, "text");
+    }
+
+    #[test]
+    fn track_order_parse_accepts_known_values_and_defaults() {
+        assert_eq!(
+            TrackOrder::parse(Some("added_at"), TrackOrder::Relevance),
+            TrackOrder::AddedAt
+        );
+        assert_eq!(
+            TrackOrder::parse(Some("TITLE"), TrackOrder::AddedAt),
+            TrackOrder::Title
+        );
+        assert_eq!(
+            TrackOrder::parse(Some("artist"), TrackOrder::Relevance),
+            TrackOrder::Artist
+        );
+        assert_eq!(
+            TrackOrder::parse(Some("bogus"), TrackOrder::AddedAt),
+            TrackOrder::AddedAt
+        );
+        assert_eq!(
+            TrackOrder::parse(None, TrackOrder::Relevance),
+            TrackOrder::Relevance
+        );
+    }
 }

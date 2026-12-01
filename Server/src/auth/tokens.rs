@@ -201,7 +201,7 @@ mod tests {
                 spotify_client_id: String::new(),
                 spotify_client_secret: String::new(),
                 spotify_redirect_uri: "http://localhost/cb".into(),
-                spotify_success_redirect: "sonzzer://ok".into(),
+                spotify_success_redirect: "sonzeer://ok".into(),
                 spotify_sync_interval_hours: 6,
                 cors_allowed_origins: vec![],
                 metrics_enabled: false,

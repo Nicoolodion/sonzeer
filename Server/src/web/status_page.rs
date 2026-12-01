@@ -23,7 +23,7 @@ code {{ color: #7ee787 }}
 <body>
 <main>
 <h1>{name}</h1>
-<p>Sonzzer music server is running.</p>
+<p>Sonzeer music server is running.</p>
 <p>API: <code>/api/v1</code> · <a href="/health/ready" style="color:#7ee787">health</a></p>
 <p>v{version}</p>
 </main>

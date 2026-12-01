@@ -1,33 +1,33 @@
-# Sonzzer: API + workers, PostgreSQL and slskd on one bridge network.
+# Sonzeer: API + workers, PostgreSQL and slskd on one bridge network.
 #
 # Two operational rules learned from the PoC:
 #  * slskd must NOT be told explicit downloads/incomplete directories inside
 #    its own container (it validates them and exits 0 silently if missing).
 #  * the server sees slskd's downloads through the shared ./data volume at
-#    /data/slskd/downloads, which is why SONZZER_SLSKD_DOWNLOADS_DIR is set.
+#    /data/slskd/downloads, which is why SONZEER_SLSKD_DOWNLOADS_DIR is set.
 
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: sonzzer
-      POSTGRES_USER: sonzzer
+      POSTGRES_DB: sonzeer
+      POSTGRES_USER: sonzeer
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sonzzer -d sonzzer"]
+      test: ["CMD-SHELL", "pg_isready -U sonzeer -d sonzeer"]
       interval: 10s
       timeout: 5s
       retries: 10
-    networks: [sonzzer]
+    networks: [sonzeer]
 
   slskd:
     image: slskd/slskd:latest
     restart: unless-stopped
     environment:
-      - SLSKD_SLSK_USERNAME=${SLSK_USER:-sonzzer}
+      - SLSKD_SLSK_USERNAME=${SLSK_USER:-sonzeer}
       - SLSKD_SLSK_PASSWORD=${SLSK_PASS:?set SLSK_PASS in .env}
       - SLSKD_SLSK_LISTEN_PORT=${SLSKD_LISTEN_PORT:-50300}
       - SLSKD_REMOTE_CONFIGURATION=false
@@ -46,7 +46,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
-    networks: [sonzzer]
+    networks: [sonzeer]
 
   server:
     build:
@@ -55,9 +55,9 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      SONZZER_DATABASE_URL: postgres://sonzzer:${POSTGRES_PASSWORD}@db:5432/sonzzer
-      SONZZER_SLSKD_URL: http://slskd:5030/api/v0
-      SONZZER_SLSKD_DOWNLOADS_DIR: /data/slskd/downloads
+      SONZEER_DATABASE_URL: postgres://sonzeer:${POSTGRES_PASSWORD}@db:5432/sonzeer
+      SONZEER_SLSKD_URL: http://slskd:5030/api/v0
+      SONZEER_SLSKD_DOWNLOADS_DIR: /data/slskd/downloads
     depends_on:
       db:
         condition: service_healthy
@@ -67,8 +67,8 @@ services:
     volumes:
       - ./data:/data
     ports:
-      - "${SONZZER_PORT:-8080}:8080"
-    networks: [sonzzer]
+      - "${SONZEER_PORT:-8080}:8080"
+    networks: [sonzeer]
 
   # Optional reverse proxy: `docker compose --profile proxy up -d`
   nginx:
@@ -77,16 +77,16 @@ services:
     restart: unless-stopped
     depends_on: [server]
     volumes:
-      - ./nginx/sonzzer.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/sonzeer.conf:/etc/nginx/conf.d/default.conf:ro
       - ./nginx/certs:/etc/nginx/certs:ro
     ports:
       - "80:80"
       - "443:443"
-    networks: [sonzzer]
+    networks: [sonzeer]
 
 volumes:
   db-data:
 
 networks:
-  sonzzer:
+  sonzeer:
     driver: bridge

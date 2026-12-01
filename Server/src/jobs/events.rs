@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 
-pub const CHANNEL: &str = "sonzzer_events";
+pub const CHANNEL: &str = "sonzeer_events";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobEvent {
@@ -208,7 +208,7 @@ impl From<JobEventRow> for JobEvent {
     }
 }
 
-/// Background task: listen for `sonzzer_events` notifications.
+/// Background task: listen for `sonzeer_events` notifications.
 pub async fn run_listener(db: PgPool, bus: EventBus) {
     loop {
         let mut listener = match sqlx::postgres::PgListener::connect_with(&db).await {

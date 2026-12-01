@@ -1,0 +1,269 @@
+<script lang="ts">
+  import { createQuery } from '@tanstack/svelte-query';
+  import { toast } from 'svelte-sonner';
+
+  import { library as libraryApi } from '$lib/api/client';
+  import { errorMessage } from '$lib/api/errors';
+  import { queries } from '$lib/api/queries';
+  import type { Track } from '$lib/api/types';
+  import AlbumCard from '$lib/components/music/AlbumCard.svelte';
+  import TrackList from '$lib/components/music/TrackList.svelte';
+  import EmptyState from '$lib/components/primitives/EmptyState.svelte';
+  import Spinner from '$lib/components/primitives/Spinner.svelte';
+  import Cover from '$lib/components/music/Cover.svelte';
+  import { profile } from '$lib/stores/profile.svelte';
+
+  const profileId = $derived(profile.profile?.id ?? '');
+  const enabled = $derived(!!profile.profile?.id);
+
+  let tab = $state<'songs' | 'albums' | 'artists'>('songs');
+  let sort = $state<'added_at' | 'title' | 'artist'>('added_at');
+  let extra: Track[] = $state([]);
+  let extraCursor: string | null = $state(null);
+  let loadingMore = $state(false);
+
+  const songs = createQuery(() => ({
+    ...queries.library(profileId, { limit: 60, sort }),
+    enabled: enabled && tab === 'songs'
+  }));
+  const collection = createQuery(() => ({
+    ...queries.library(profileId, { limit: 200, sort: 'title' }),
+    enabled
+  }));
+
+  let lastSort = '';
+  $effect(() => {
+    if (lastSort !== sort) {
+      lastSort = sort;
+      extra = [];
+      extraCursor = null;
+    }
+  });
+
+  const tracks = $derived([...(songs.data?.items ?? []), ...extra]);
+
+  const libraryAlbums = $derived.by(() => {
+    const seen = new Map<string, import('$lib/api/types').Album>();
+    for (const track of collection.data?.items ?? []) {
+      if (track.album_id && track.album && !seen.has(track.album_id)) {
+        seen.set(track.album_id, {
+          id: track.album_id,
+          title: track.album,
+          artist_id: track.artist_id ?? null,
+          artist: track.artist ?? null,
+          release_year: track.release_year ?? null,
+          release_date: null,
+          album_type: 'album',
+          cover_url: track.cover_url ?? null,
+          track_count: 0
+        });
+      }
+    }
+    return [...seen.values()];
+  });
+
+  const libraryArtists = $derived.by(() => {
+    const seen = new Map<string, { id: string; name: string; count: number }>();
+    for (const track of collection.data?.items ?? []) {
+      if (!track.artist_id || !track.artist) continue;
+      const existing = seen.get(track.artist_id);
+      if (existing) existing.count += 1;
+      else seen.set(track.artist_id, { id: track.artist_id, name: track.artist, count: 1 });
+    }
+    return [...seen.values()];
+  });
+
+  async function loadMore() {
+    const cursor = extraCursor ?? songs.data?.next_cursor ?? null;
+    if (!cursor) return;
+    loadingMore = true;
+    try {
+      const page = await libraryApi.list({ limit: 60, sort, cursor });
+      extra = [...extra, ...page.items];
+      extraCursor = page.next_cursor ?? null;
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      loadingMore = false;
+    }
+  }
+</script>
+
+<div class="page">
+  <header class="head">
+    <div>
+      <p class="eyebrow">Your collection</p>
+      <h1 class="editorial">Library</h1>
+    </div>
+    <div class="tabs">
+      <button class:active={tab === 'songs'} onclick={() => (tab = 'songs')}>Songs</button>
+      <button class:active={tab === 'albums'} onclick={() => (tab = 'albums')}>Albums</button>
+      <button class:active={tab === 'artists'} onclick={() => (tab = 'artists')}>Artists</button>
+    </div>
+  </header>
+
+  {#if tab === 'songs'}
+    <div class="toolbar">
+      <label>
+        Sort
+        <select bind:value={sort}>
+          <option value="added_at">Recently added</option>
+          <option value="title">Title</option>
+          <option value="artist">Artist</option>
+        </select>
+      </label>
+      <a class="link" href="/favorites">Favorites</a>
+    </div>
+    {#if songs.isLoading}
+      <div class="loading"><Spinner /></div>
+    {:else}
+      <TrackList
+        {tracks}
+        emptyTitle="Your library is empty"
+        emptyDetail="Save a song or import a playlist to see it here."
+      />
+      {#if songs.data?.next_cursor || extraCursor}
+        <div class="more">
+          <button onclick={loadMore} disabled={loadingMore}
+            >{loadingMore ? 'Loading…' : 'Load more'}</button
+          >
+        </div>
+      {/if}
+    {/if}
+  {:else if tab === 'albums'}
+    <div class="grid">
+      {#each libraryAlbums as album (album.id)}
+        <AlbumCard {album} />
+      {:else}
+        <EmptyState title="No albums yet" detail="Saved tracks bring their albums with them." />
+      {/each}
+    </div>
+  {:else}
+    <div class="artists">
+      {#each libraryArtists as artist (artist.id)}
+        <a class="artist" href={`/artists/${artist.id}`}>
+          <Cover kind="artist" id={artist.id} size={256} alt={artist.name} radius="50%" />
+          <span>{artist.name}</span>
+          <small>{artist.count} tracks</small>
+        </a>
+      {:else}
+        <EmptyState title="No artists yet" detail="Artists appear as your library fills." />
+      {/each}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .page {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding-top: 16px;
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: end;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .eyebrow {
+    margin: 0 0 4px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.18em;
+    color: var(--accent);
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(32px, 5vw, 46px);
+  }
+  .tabs {
+    display: flex;
+    gap: 6px;
+  }
+  .tabs button {
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: none;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .tabs button.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: transparent;
+  }
+  .toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  select {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 6px 8px;
+    font: inherit;
+    font-size: 12px;
+  }
+  .link {
+    color: var(--text-muted);
+  }
+  .link:hover {
+    color: var(--accent);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 18px;
+  }
+  .artists {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 18px;
+  }
+  .artist {
+    display: grid;
+    gap: 6px;
+    justify-items: center;
+    text-align: center;
+    font-size: 13px;
+  }
+  .artist small {
+    color: var(--text-faint);
+    font-size: 11px;
+  }
+  .artist:hover span {
+    color: var(--accent);
+  }
+  .more {
+    display: grid;
+    place-items: center;
+    padding: 22px;
+  }
+  .more button {
+    padding: 9px 20px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-1);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .loading {
+    display: grid;
+    place-items: center;
+    padding: 48px;
+  }
+</style>

@@ -1,0 +1,352 @@
+@import 'tailwindcss';
+
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/Geist-Variable.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Instrument Serif';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/InstrumentSerif-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Instrument Serif';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/InstrumentSerif-Italic.woff2') format('woff2');
+}
+
+@theme {
+  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+
+  --color-bg: var(--bg);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-text-faint: var(--text-faint);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-contrast: var(--accent-contrast);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---- Design tokens ------------------------------------------------------ */
+
+:root,
+html.dark {
+  color-scheme: dark;
+
+  --bg: #0c0d10;
+  --surface-1: #14161a;
+  --surface-2: #1b1e24;
+  --surface-3: #24282f;
+
+  --text: #f2f1ee;
+  --text-muted: #a6a6a2;
+  --text-faint: #6d6f74;
+
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.16);
+
+  --accent: #c8a96a;
+  --accent-strong: #e0c489;
+  --accent-contrast: #16140f;
+  --accent-soft: rgb(200 169 106 / 0.16);
+
+  --success: #6fbf8f;
+  --warning: #e2b04a;
+  --danger: #e46f6f;
+  --info: #7fa8d6;
+
+  --grain-opacity: 0.05;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.28);
+  --shadow-2: 0 2px 6px rgb(0 0 0 / 0.4), 0 24px 64px rgb(0 0 0 / 0.42);
+
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+  --motion-slower: 320ms;
+}
+
+html.light {
+  color-scheme: light;
+
+  --bg: #f4f1ea;
+  --surface-1: #fbf9f4;
+  --surface-2: #efece4;
+  --surface-3: #e4dfd4;
+
+  --text: #1b1a17;
+  --text-muted: #59564e;
+  --text-faint: #8b867a;
+
+  --border: rgb(20 18 12 / 0.1);
+  --border-strong: rgb(20 18 12 / 0.2);
+
+  --accent: #8a6a2f;
+  --accent-strong: #6c5120;
+  --accent-contrast: #fdfaf2;
+  --accent-soft: rgb(138 106 47 / 0.12);
+
+  --success: #2f7d51;
+  --warning: #9a6b14;
+  --danger: #b3403f;
+  --info: #31628f;
+
+  --grain-opacity: 0.035;
+  --shadow-1: 0 1px 2px rgb(30 24 12 / 0.08), 0 8px 24px rgb(30 24 12 / 0.08);
+  --shadow-2: 0 2px 6px rgb(30 24 12 / 0.1), 0 24px 64px rgb(30 24 12 / 0.14);
+}
+
+/* ---- Base ---------------------------------------------------------------- */
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-color: var(--border);
+  }
+
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-feature-settings:
+      'ss01' 1,
+      'cv01' 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overscroll-behavior: none;
+    user-select: none;
+  }
+
+  /* The ambient layer paints the album accent behind the app. It is a single
+     fixed element so navigation never repaints it from scratch. */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        120% 80% at 15% -10%,
+        color-mix(in oklab, var(--accent) 18%, transparent) 0%,
+        transparent 60%
+      ),
+      radial-gradient(
+        90% 70% at 100% 10%,
+        color-mix(in oklab, var(--accent-strong) 10%, transparent) 0%,
+        transparent 55%
+      ),
+      var(--bg);
+    transition: background var(--motion-slower) var(--ease-out-soft);
+  }
+
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: var(--grain-opacity);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* ---- Utility layer ------------------------------------------------------- */
+
+@utility surface {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+
+@utility panel {
+  background: color-mix(in oklab, var(--surface-1) 88%, transparent);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(18px) saturate(1.1);
+}
+
+@utility editorial {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+@utility skeleton-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    color-mix(in oklab, var(--text) 8%, transparent) 50%,
+    transparent 80%
+  );
+  animation: shimmer 1.8s var(--ease-out-soft) infinite;
+}
+
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.equalizer {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.equalizer > span {
+  width: 3px;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 1px;
+  transform-origin: bottom;
+  animation: eq 900ms var(--ease-out-soft) infinite;
+}
+.equalizer > span:nth-child(2) {
+  animation-delay: 120ms;
+}
+.equalizer > span:nth-child(3) {
+  animation-delay: 240ms;
+}
+.equalizer > span:nth-child(4) {
+  animation-delay: 360ms;
+}
+.equalizer.paused > span {
+  animation-play-state: paused;
+  transform: scaleY(0.35);
+}
+
+/* ---- Reduced motion ------------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .equalizer > span,
+  .skeleton-shimmer {
+    animation: none !important;
+  }
+}
+
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}

@@ -1,4 +1,4 @@
-//! Sonzzer server entrypoint: serve | worker | migrate | admin | doctor.
+//! Sonzeer server entrypoint: serve | worker | migrate | admin | doctor.
 //!
 //! Some helpers are part of the documented provider/provider-surface but not
 //! exercised by the built-in jobs yet (e.g. optional fingerprinting); keep
@@ -41,7 +41,7 @@ use crate::state::AppState;
 use crate::storage::LocalStorage;
 
 #[derive(Parser)]
-#[command(name = "sonzzer", version, about = "Sonzzer music server")]
+#[command(name = "sonzeer", version, about = "Sonzeer music server")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -129,16 +129,16 @@ async fn connect_db(cfg: &Config) -> Result<PgPool> {
         .acquire_timeout(Duration::from_secs(10))
         .connect(&cfg.database_url)
         .await
-        .with_context(|| "cannot connect to PostgreSQL (check SONZZER_DATABASE_URL)")
+        .with_context(|| "cannot connect to PostgreSQL (check SONZEER_DATABASE_URL)")
 }
 
 async fn migrate(pool: &PgPool) -> Result<()> {
     let mut conn = pool.acquire().await?;
-    sqlx::query("SELECT pg_advisory_lock(hashtextextended('sonzzer_migrations', 0))")
+    sqlx::query("SELECT pg_advisory_lock(hashtextextended('sonzeer_migrations', 0))")
         .execute(&mut *conn)
         .await?;
     let result = sqlx::migrate!("./migrations").run(pool).await;
-    let _ = sqlx::query("SELECT pg_advisory_unlock(hashtextextended('sonzzer_migrations', 0))")
+    let _ = sqlx::query("SELECT pg_advisory_unlock(hashtextextended('sonzeer_migrations', 0))")
         .execute(&mut *conn)
         .await;
     result.context("migration failed")?;
@@ -159,7 +159,7 @@ async fn run(command: Command) -> Result<()> {
     }
 
     telemetry::init(&cfg.log_format, "info");
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting sonzzer");
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting sonzeer");
     cfg.ensure_dirs()?;
 
     match command {
@@ -370,8 +370,8 @@ async fn bootstrap_admin(state: &AppState) -> Result<()> {
                 hash.clone()
             } else if let Some(password) = &state.cfg.admin_password {
                 tracing::warn!(
-                    "SONZZER_ADMIN_PASSWORD is set; hashing it now. Prefer \
-                     SONZZER_ADMIN_PASSWORD_HASH in production."
+                    "SONZEER_ADMIN_PASSWORD is set; hashing it now. Prefer \
+                     SONZEER_ADMIN_PASSWORD_HASH in production."
                 );
                 hash_password(password)?
             } else {

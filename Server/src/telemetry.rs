@@ -4,7 +4,7 @@ use tracing_subscriber::filter::{EnvFilter, LevelFilter};
 use tracing_subscriber::prelude::*;
 
 pub fn init(format: &str, default_level: &str) {
-    let filter = EnvFilter::try_from_env("SONZZER_LOG")
+    let filter = EnvFilter::try_from_env("SONZEER_LOG")
         .or_else(|_| EnvFilter::try_new(default_level))
         .unwrap_or_else(|_| EnvFilter::new("info"));
 

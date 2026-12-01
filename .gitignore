@@ -1,0 +1,30 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Build output
+**/target/
+**/node_modules/
+**/.svelte-kit/
+client/build/
+**/dist/
+client/playwright-report/
+client/test-results/
+client/coverage/
+
+# Tauri / Android generated output
+client/src-tauri/gen/android/app/build/
+client/src-tauri/gen/android/.gradle/
+client/src-tauri/gen/android/local.properties
+
+# Runtime data
+Server/data/
+data/
+
+# OS/editor noise
+.DS_Store
+*.log

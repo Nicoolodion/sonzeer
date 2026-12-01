@@ -1,7 +1,7 @@
 //! Server-generated storage keys.
 //!
 //! Keys are never derived from user input, so no traversal is possible. They
-//! are relative to `SONZZER_DATA_DIR` and stored verbatim in `audio_files` and
+//! are relative to `SONZEER_DATA_DIR` and stored verbatim in `audio_files` and
 //! `covers.storage_path`.
 
 use uuid::Uuid;

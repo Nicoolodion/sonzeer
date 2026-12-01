@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::auth::extractors::AuthUser;
 use crate::catalog::routes::ListResponse;
-use crate::catalog::search::{self, Pagination};
+use crate::catalog::search::{self, Pagination, TrackOrder};
 use crate::catalog::TrackDto;
 use crate::error::{ApiResult, AppError};
 use crate::state::AppState;
@@ -20,6 +20,8 @@ pub struct LibraryQuery {
     pub favorites: Option<bool>,
     pub limit: Option<i64>,
     pub cursor: Option<String>,
+    /// `added_at` (default) | `title` | `artist`
+    pub sort: Option<String>,
 }
 
 pub async fn list_library(
@@ -28,7 +30,8 @@ pub async fn list_library(
     Query(query): Query<LibraryQuery>,
 ) -> ApiResult<Json<ListResponse<TrackDto>>> {
     let page = Pagination::parse(query.limit, query.cursor.as_deref());
-    let mut items = search::list_tracks(
+    let order = TrackOrder::parse(query.sort.as_deref(), TrackOrder::AddedAt);
+    let items = search::list_tracks(
         &state,
         user.id,
         query.q.as_deref(),
@@ -36,12 +39,11 @@ pub async fn list_library(
         None,
         None,
         true,
+        query.favorites.unwrap_or(false),
+        order,
         page,
     )
     .await?;
-    if query.favorites.unwrap_or(false) {
-        items.retain(|t| t.is_favorite);
-    }
     let next_cursor = page.next_cursor(items.len());
     Ok(Json(ListResponse { items, next_cursor }))
 }

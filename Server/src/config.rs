@@ -169,13 +169,13 @@ fn path(name: &str, default: PathBuf) -> PathBuf {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let data_dir = path("SONZZER_DATA_DIR", PathBuf::from("/data"));
+        let data_dir = path("SONZEER_DATA_DIR", PathBuf::from("/data"));
 
-        let jwt_secret = match opt("SONZZER_JWT_SECRET") {
+        let jwt_secret = match opt("SONZEER_JWT_SECRET") {
             Some(v) => v.into_bytes(),
             None => {
                 tracing::warn!(
-                    "SONZZER_JWT_SECRET is not set; generating an ephemeral key (tokens \
+                    "SONZEER_JWT_SECRET is not set; generating an ephemeral key (tokens \
                      will not survive a restart)"
                 );
                 let mut buf = vec![0u8; 48];
@@ -184,25 +184,25 @@ impl Config {
             }
         };
         if jwt_secret.len() < 32 {
-            bail!("SONZZER_JWT_SECRET must be at least 32 bytes");
+            bail!("SONZEER_JWT_SECRET must be at least 32 bytes");
         }
 
-        let encryption_key = match opt("SONZZER_ENCRYPTION_KEY") {
+        let encryption_key = match opt("SONZEER_ENCRYPTION_KEY") {
             None => None,
             Some(v) => {
                 let v = v.strip_prefix("base64:").unwrap_or(&v);
                 let decoded = base64::engine::general_purpose::STANDARD
                     .decode(v.trim())
-                    .context("SONZZER_ENCRYPTION_KEY is not valid base64")?;
+                    .context("SONZEER_ENCRYPTION_KEY is not valid base64")?;
                 let key: [u8; 32] = decoded.try_into().map_err(|_| {
-                    anyhow!("SONZZER_ENCRYPTION_KEY must decode to exactly 32 bytes")
+                    anyhow!("SONZEER_ENCRYPTION_KEY must decode to exactly 32 bytes")
                 })?;
                 Some(key)
             }
         };
 
-        let slskd_urls_raw = raw("SONZZER_SLSKD_URLS")
-            .or_else(|| raw("SONZZER_SLSKD_URL"))
+        let slskd_urls_raw = raw("SONZEER_SLSKD_URLS")
+            .or_else(|| raw("SONZEER_SLSKD_URL"))
             .unwrap_or_else(|| "http://slskd:5030/api/v0".to_string());
         let slskd_urls: Vec<String> = slskd_urls_raw
             .split(',')
@@ -210,10 +210,10 @@ impl Config {
             .filter(|s| !s.is_empty())
             .collect();
         if slskd_urls.is_empty() {
-            bail!("SONZZER_SLSKD_URL must contain at least one URL");
+            bail!("SONZEER_SLSKD_URL must contain at least one URL");
         }
 
-        let cors_allowed_origins = raw("SONZZER_CORS_ALLOWED_ORIGINS")
+        let cors_allowed_origins = raw("SONZEER_CORS_ALLOWED_ORIGINS")
             .map(|v| {
                 v.split(',')
                     .map(|s| s.trim().to_string())
@@ -223,102 +223,102 @@ impl Config {
             .unwrap_or_default();
 
         let cfg = Config {
-            bind: string("SONZZER_BIND", "0.0.0.0:8080"),
-            public_url: string("SONZZER_PUBLIC_URL", "http://localhost:8080")
+            bind: string("SONZEER_BIND", "0.0.0.0:8080"),
+            public_url: string("SONZEER_PUBLIC_URL", "http://localhost:8080")
                 .trim_end_matches('/')
                 .to_string(),
-            server_name: string("SONZZER_SERVER_NAME", "Sonzzer"),
-            log_format: string("SONZZER_LOG_FORMAT", "pretty"),
-            trust_proxy: parse_bool("SONZZER_TRUST_PROXY", false),
+            server_name: string("SONZEER_SERVER_NAME", "Sonzeer"),
+            log_format: string("SONZEER_LOG_FORMAT", "pretty"),
+            trust_proxy: parse_bool("SONZEER_TRUST_PROXY", false),
 
             database_url: string(
-                "SONZZER_DATABASE_URL",
-                "postgres://sonzzer:change-me@localhost:5432/sonzzer",
+                "SONZEER_DATABASE_URL",
+                "postgres://sonzeer:change-me@localhost:5432/sonzeer",
             ),
-            auto_migrate: parse_bool("SONZZER_AUTO_MIGRATE", true),
+            auto_migrate: parse_bool("SONZEER_AUTO_MIGRATE", true),
 
-            server_password: opt("SONZZER_SERVER_PASSWORD"),
-            server_password_hash: opt("SONZZER_SERVER_PASSWORD_HASH"),
-            registration_enabled: parse_bool("SONZZER_REGISTRATION_ENABLED", true),
-            admin_username: opt("SONZZER_ADMIN_USERNAME"),
-            admin_password_hash: opt("SONZZER_ADMIN_PASSWORD_HASH"),
-            admin_password: opt("SONZZER_ADMIN_PASSWORD"),
-            admin_sync_password: parse_bool("SONZZER_ADMIN_SYNC_PASSWORD", false),
+            server_password: opt("SONZEER_SERVER_PASSWORD"),
+            server_password_hash: opt("SONZEER_SERVER_PASSWORD_HASH"),
+            registration_enabled: parse_bool("SONZEER_REGISTRATION_ENABLED", true),
+            admin_username: opt("SONZEER_ADMIN_USERNAME"),
+            admin_password_hash: opt("SONZEER_ADMIN_PASSWORD_HASH"),
+            admin_password: opt("SONZEER_ADMIN_PASSWORD"),
+            admin_sync_password: parse_bool("SONZEER_ADMIN_SYNC_PASSWORD", false),
             jwt_secret,
-            access_token_ttl_min: parse_num("SONZZER_ACCESS_TOKEN_TTL_MIN", 15)?,
-            refresh_token_ttl_days: parse_num("SONZZER_REFRESH_TOKEN_TTL_DAYS", 60)?,
+            access_token_ttl_min: parse_num("SONZEER_ACCESS_TOKEN_TTL_MIN", 15)?,
+            refresh_token_ttl_days: parse_num("SONZEER_REFRESH_TOKEN_TTL_DAYS", 60)?,
             encryption_key,
 
-            music_dir: path("SONZZER_MUSIC_DIR", data_dir.join("music")),
-            preview_dir: path("SONZZER_PREVIEW_DIR", data_dir.join("previews")),
-            staging_dir: path("SONZZER_STAGING_DIR", data_dir.join("staging")),
-            cover_dir: path("SONZZER_COVER_DIR", data_dir.join("covers")),
-            slskd_downloads_dir: opt("SONZZER_SLSKD_DOWNLOADS_DIR").map(PathBuf::from),
-            preview_ttl_hours: parse_num("SONZZER_PREVIEW_TTL_HOURS", 24)?,
-            preview_max_active_per_user: parse_num("SONZZER_PREVIEW_MAX_ACTIVE_PER_USER", 20)?,
-            storage_min_free_gb: parse_num("SONZZER_STORAGE_MIN_FREE_GB", 5)?,
+            music_dir: path("SONZEER_MUSIC_DIR", data_dir.join("music")),
+            preview_dir: path("SONZEER_PREVIEW_DIR", data_dir.join("previews")),
+            staging_dir: path("SONZEER_STAGING_DIR", data_dir.join("staging")),
+            cover_dir: path("SONZEER_COVER_DIR", data_dir.join("covers")),
+            slskd_downloads_dir: opt("SONZEER_SLSKD_DOWNLOADS_DIR").map(PathBuf::from),
+            preview_ttl_hours: parse_num("SONZEER_PREVIEW_TTL_HOURS", 24)?,
+            preview_max_active_per_user: parse_num("SONZEER_PREVIEW_MAX_ACTIVE_PER_USER", 20)?,
+            storage_min_free_gb: parse_num("SONZEER_STORAGE_MIN_FREE_GB", 5)?,
             data_dir,
 
             slskd_urls,
-            slskd_user: string("SONZZER_SLSKD_USER", ""),
-            slskd_password: string("SONZZER_SLSKD_PASSWORD", ""),
-            search_timeout_ms: parse_num("SONZZER_SEARCH_TIMEOUT_MS", 12_000)?,
-            search_timeout_ms_retry: parse_num("SONZZER_SEARCH_TIMEOUT_MS_RETRY", 30_000)?,
-            search_concurrency: parse_num("SONZZER_SEARCH_CONCURRENCY", 1)?,
-            max_search_attempts: parse_num("SONZZER_MAX_SEARCH_ATTEMPTS", 3)?,
-            max_peers: parse_num("SONZZER_MAX_PEERS", 100)?,
-            accept_score: parse_num("SONZZER_ACCEPT_SCORE", 0.72)?,
-            max_duration_drift_sec: parse_num("SONZZER_MAX_DURATION_DRIFT_SEC", 6.0)?,
-            allow_lossy: parse_bool("SONZZER_ALLOW_LOSSY", true),
-            allow_youtube: parse_bool("SONZZER_ALLOW_YOUTUBE", true),
-            allow_soundcloud: parse_bool("SONZZER_ALLOW_SOUNDCLOUD", true),
-            allow_archive: parse_bool("SONZZER_ALLOW_ARCHIVE", true),
-            jamendo_client_id: string("SONZZER_JAMENDO_CLIENT_ID", ""),
-            ytdlp_cookies: opt("SONZZER_YTDLP_COOKIES").map(PathBuf::from),
-            ytdlp_proxy: opt("SONZZER_YTDLP_PROXY"),
-            ffmpeg: string("SONZZER_FFMPEG", "ffmpeg"),
-            ffprobe: string("SONZZER_FFPROBE", "ffprobe"),
-            worker_concurrency: parse_num("SONZZER_WORKER_CONCURRENCY", 8)?,
-            fetch_concurrency: parse_num("SONZZER_FETCH_CONCURRENCY", 4)?,
-            preview_concurrency: parse_num("SONZZER_PREVIEW_CONCURRENCY", 2)?,
-            per_user_fetch_limit: parse_num("SONZZER_PER_USER_FETCH_LIMIT", 2)?,
-            peer_timeout: parse_num("SONZZER_PEER_TIMEOUT", 300)?,
-            peer_stall_timeout: parse_num("SONZZER_PEER_STALL_TIMEOUT", 45)?,
-            peer_queue_timeout: parse_num("SONZZER_PEER_QUEUE_TIMEOUT", 15)?,
-            peer_min_speed: parse_num("SONZZER_PEER_MIN_SPEED", 20_000)?,
-            race_timeout: parse_num("SONZZER_RACE_TIMEOUT", 90)?,
-            track_timeout: parse_num("SONZZER_TRACK_TIMEOUT", 600)?,
-            deezer_base: string("SONZZER_DEEZER_BASE", "https://api.deezer.com"),
+            slskd_user: string("SONZEER_SLSKD_USER", ""),
+            slskd_password: string("SONZEER_SLSKD_PASSWORD", ""),
+            search_timeout_ms: parse_num("SONZEER_SEARCH_TIMEOUT_MS", 12_000)?,
+            search_timeout_ms_retry: parse_num("SONZEER_SEARCH_TIMEOUT_MS_RETRY", 30_000)?,
+            search_concurrency: parse_num("SONZEER_SEARCH_CONCURRENCY", 1)?,
+            max_search_attempts: parse_num("SONZEER_MAX_SEARCH_ATTEMPTS", 3)?,
+            max_peers: parse_num("SONZEER_MAX_PEERS", 100)?,
+            accept_score: parse_num("SONZEER_ACCEPT_SCORE", 0.72)?,
+            max_duration_drift_sec: parse_num("SONZEER_MAX_DURATION_DRIFT_SEC", 6.0)?,
+            allow_lossy: parse_bool("SONZEER_ALLOW_LOSSY", true),
+            allow_youtube: parse_bool("SONZEER_ALLOW_YOUTUBE", true),
+            allow_soundcloud: parse_bool("SONZEER_ALLOW_SOUNDCLOUD", true),
+            allow_archive: parse_bool("SONZEER_ALLOW_ARCHIVE", true),
+            jamendo_client_id: string("SONZEER_JAMENDO_CLIENT_ID", ""),
+            ytdlp_cookies: opt("SONZEER_YTDLP_COOKIES").map(PathBuf::from),
+            ytdlp_proxy: opt("SONZEER_YTDLP_PROXY"),
+            ffmpeg: string("SONZEER_FFMPEG", "ffmpeg"),
+            ffprobe: string("SONZEER_FFPROBE", "ffprobe"),
+            worker_concurrency: parse_num("SONZEER_WORKER_CONCURRENCY", 8)?,
+            fetch_concurrency: parse_num("SONZEER_FETCH_CONCURRENCY", 4)?,
+            preview_concurrency: parse_num("SONZEER_PREVIEW_CONCURRENCY", 2)?,
+            per_user_fetch_limit: parse_num("SONZEER_PER_USER_FETCH_LIMIT", 2)?,
+            peer_timeout: parse_num("SONZEER_PEER_TIMEOUT", 300)?,
+            peer_stall_timeout: parse_num("SONZEER_PEER_STALL_TIMEOUT", 45)?,
+            peer_queue_timeout: parse_num("SONZEER_PEER_QUEUE_TIMEOUT", 15)?,
+            peer_min_speed: parse_num("SONZEER_PEER_MIN_SPEED", 20_000)?,
+            race_timeout: parse_num("SONZEER_RACE_TIMEOUT", 90)?,
+            track_timeout: parse_num("SONZEER_TRACK_TIMEOUT", 600)?,
+            deezer_base: string("SONZEER_DEEZER_BASE", "https://api.deezer.com"),
             http_contact: string(
-                "SONZZER_HTTP_CONTACT",
-                "sonzzer/0.1 (self-hosted music server)",
+                "SONZEER_HTTP_CONTACT",
+                "sonzeer/0.1 (self-hosted music server)",
             ),
 
-            spotify_client_id: string("SONZZER_SPOTIFY_CLIENT_ID", ""),
-            spotify_client_secret: string("SONZZER_SPOTIFY_CLIENT_SECRET", ""),
+            spotify_client_id: string("SONZEER_SPOTIFY_CLIENT_ID", ""),
+            spotify_client_secret: string("SONZEER_SPOTIFY_CLIENT_SECRET", ""),
             spotify_redirect_uri: string(
-                "SONZZER_SPOTIFY_REDIRECT_URI",
+                "SONZEER_SPOTIFY_REDIRECT_URI",
                 "http://localhost:8080/api/v1/spotify/callback",
             ),
             spotify_success_redirect: string(
-                "SONZZER_SPOTIFY_SUCCESS_REDIRECT",
-                "sonzzer://spotify/connected",
+                "SONZEER_SPOTIFY_SUCCESS_REDIRECT",
+                "sonzeer://spotify/connected",
             ),
-            spotify_sync_interval_hours: parse_num("SONZZER_SPOTIFY_SYNC_INTERVAL_HOURS", 6)?,
+            spotify_sync_interval_hours: parse_num("SONZEER_SPOTIFY_SYNC_INTERVAL_HOURS", 6)?,
 
             cors_allowed_origins,
-            metrics_enabled: parse_bool("SONZZER_METRICS_ENABLED", false),
-            openapi_public: parse_bool("SONZZER_OPENAPI_PUBLIC", true),
+            metrics_enabled: parse_bool("SONZEER_METRICS_ENABLED", false),
+            openapi_public: parse_bool("SONZEER_OPENAPI_PUBLIC", true),
         };
 
         if cfg.access_token_ttl_min <= 0 {
-            bail!("SONZZER_ACCESS_TOKEN_TTL_MIN must be positive");
+            bail!("SONZEER_ACCESS_TOKEN_TTL_MIN must be positive");
         }
         if cfg.refresh_token_ttl_days <= 0 {
-            bail!("SONZZER_REFRESH_TOKEN_TTL_DAYS must be positive");
+            bail!("SONZEER_REFRESH_TOKEN_TTL_DAYS must be positive");
         }
         if !(0.0..=1.0).contains(&cfg.accept_score) {
-            bail!("SONZZER_ACCEPT_SCORE must be between 0 and 1");
+            bail!("SONZEER_ACCEPT_SCORE must be between 0 and 1");
         }
         if cfg.worker_concurrency == 0 || cfg.fetch_concurrency == 0 {
             bail!("worker and fetch concurrency must be positive");
@@ -326,12 +326,12 @@ impl Config {
         if cfg.server_password.is_none() && cfg.server_password_hash.is_none() {
             tracing::warn!(
                 "instance password is disabled; anyone who can reach this server can \
-                 register/login. Set SONZZER_SERVER_PASSWORD or SONZZER_SERVER_PASSWORD_HASH."
+                 register/login. Set SONZEER_SERVER_PASSWORD or SONZEER_SERVER_PASSWORD_HASH."
             );
         }
         if cfg.spotify_enabled() && cfg.encryption_key.is_none() {
             bail!(
-                "SONZZER_ENCRYPTION_KEY is required when Spotify is configured \
+                "SONZEER_ENCRYPTION_KEY is required when Spotify is configured \
                  (32 bytes, base64)"
             );
         }

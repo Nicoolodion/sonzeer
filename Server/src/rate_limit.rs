@@ -61,7 +61,7 @@ impl Default for RateLimiter {
     }
 }
 
-/// Best-effort client address. `SONZZER_TRUST_PROXY` controls whether
+/// Best-effort client address. `SONZEER_TRUST_PROXY` controls whether
 /// `X-Forwarded-For` is honored.
 pub fn client_ip(headers: &HeaderMap, trust_proxy: bool) -> String {
     if trust_proxy {

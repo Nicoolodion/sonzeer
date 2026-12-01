@@ -1,0 +1,32 @@
+[package]
+name = "sonzeer-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Platform-independent Sonzeer client core: auth, API, SSE, queue, covers"
+license = "MIT"
+
+[dependencies]
+async-trait = "0.1"
+blake3 = "1.8"
+cpal = "0.16"
+crossbeam-channel = "0.5"
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+palette = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "stream"] }
+rtrb = "0.3"
+rubato = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symphonia = { version = "0.5.4", features = ["flac", "pcm", "ogg", "mp3"] }
+thiserror = "2"
+tokio = { version = "1", features = ["sync", "time", "rt", "net", "macros"] }
+tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }

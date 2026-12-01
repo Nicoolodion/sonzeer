@@ -1,11 +1,11 @@
 [package]
-name = "sonzzer"
+name = "sonzeer"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.90"
-description = "Sonzzer music server: catalog, acquisition, streaming and Spotify sync"
+description = "Sonzeer music server: catalog, acquisition, streaming and Spotify sync"
 license = "MIT"
-default-run = "sonzzer"
+default-run = "sonzeer"
 
 [dependencies]
 anyhow = "1"
@@ -72,5 +72,5 @@ codegen-units = 1
 strip = "symbols"
 
 [[bin]]
-name = "sonzzer"
+name = "sonzeer"
 path = "src/main.rs"

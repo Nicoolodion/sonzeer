@@ -171,6 +171,26 @@ pub fn document(cfg: &Config) -> Value {
         "get",
         op("List or search tracks", "catalog", true),
     );
+    add("/api/v1/tracks/resolve", "post", {
+        let mut value = op(
+            "Resolve remote metadata (Deezer candidate) to a catalog track",
+            "catalog",
+            true,
+        );
+        value["requestBody"] = json!({
+            "required": true,
+            "content": {"application/json": {
+                "schema": {"$ref": "#/components/schemas/TrackResolveRequest"}
+            }}
+        });
+        value["responses"]["200"] = json!({
+            "description": "The existing or newly created track",
+            "content": {"application/json": {
+                "schema": {"$ref": "#/components/schemas/Track"}
+            }}
+        });
+        value
+    });
     add(
         "/api/v1/tracks/{track_id}",
         "get",
@@ -512,7 +532,7 @@ pub fn document(cfg: &Config) -> Value {
         "info": {
             "title": format!("{} API", cfg.server_name),
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Sonzzer server API. Metadata is global; streaming requires entitlement.",
+            "description": "Sonzeer server API. Metadata is global; streaming requires entitlement.",
             "license": {"name": "MIT"}
         },
         "servers": [{"url": cfg.public_url}],
@@ -592,7 +612,23 @@ pub fn document(cfg: &Config) -> Value {
                         "available": {"type": "boolean"},
                         "best_quality": {"type": ["string", "null"]},
                         "stream_url": {"type": ["string", "null"]},
+                        "added_at": {"type": ["string", "null"], "format": "date-time"},
                         "is_favorite": {"type": "boolean"}
+                    }
+                },
+                "TrackResolveRequest": {
+                    "type": "object",
+                    "required": ["title"],
+                    "properties": {
+                        "title": {"type": "string"},
+                        "artist": {"type": "string"},
+                        "album": {"type": "string"},
+                        "duration": {"type": "number", "description": "Seconds"},
+                        "isrc": {"type": "string"},
+                        "deezer_id": {"type": ["integer", "null"]},
+                        "cover": {"type": "string"},
+                        "track_no": {"type": ["integer", "null"]},
+                        "year": {"type": "string"}
                     }
                 },
                 "AudioVariant": {
@@ -649,4 +685,37 @@ pub fn document(cfg: &Config) -> Value {
         },
         "paths": paths
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::document;
+
+    #[test]
+    fn committed_contract_matches_the_router() {
+        let mut cfg = crate::config::Config::from_env().expect("config");
+        cfg.public_url = "http://localhost:8080".to_string();
+        cfg.server_name = "Sonzeer".to_string();
+        let mut generated = serde_json::to_string_pretty(&document(&cfg)).expect("serialize");
+        generated.push('\n');
+        let committed =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/openapi.json"))
+                .expect("docs/openapi.json");
+        assert_eq!(
+            generated, committed,
+            "docs/openapi.json drifted from document(); regenerate the snapshot"
+        );
+    }
+
+    #[test]
+    fn contract_documents_track_resolve() {
+        let cfg = crate::config::Config::from_env().expect("config");
+        let doc = document(&cfg);
+        assert!(doc["paths"]["/api/v1/tracks/resolve"]["post"].is_object());
+        let required = doc["components"]["schemas"]["TrackResolveRequest"]["required"]
+            .as_array()
+            .expect("required list");
+        assert!(required.iter().any(|v| v == "title"));
+        assert!(doc["components"]["schemas"]["Track"]["properties"]["id"].is_object());
+    }
 }

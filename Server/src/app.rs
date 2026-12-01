@@ -119,7 +119,7 @@ async fn openapi_handler(
 async fn swagger() -> axum::response::Html<&'static str> {
     axum::response::Html(
         r#"<!doctype html><html><head><meta charset="utf-8">
-<title>Sonzzer API</title>
+<title>Sonzeer API</title>
 <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"></head>
 <body><div id="swagger-ui"></div>
 <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
@@ -145,12 +145,12 @@ async fn metrics(State(state): State<AppState>) -> Result<Response, AppError> {
     .await?;
     let queue = jobs::queue::queue_depth(&state.db).await?;
     let mut body = format!(
-        "# HELP sonzzer_users Total active users\n# TYPE sonzzer_users gauge\nsonzzer_users {users}\n\
-         # HELP sonzzer_tracks Catalog tracks\n# TYPE sonzzer_tracks gauge\nsonzzer_tracks {tracks}\n\
-         # HELP sonzzer_audio_ready Ready library audio files\n# TYPE sonzzer_audio_ready gauge\nsonzzer_audio_ready {audio}\n"
+        "# HELP sonzeer_users Total active users\n# TYPE sonzeer_users gauge\nsonzeer_users {users}\n\
+         # HELP sonzeer_tracks Catalog tracks\n# TYPE sonzeer_tracks gauge\nsonzeer_tracks {tracks}\n\
+         # HELP sonzeer_audio_ready Ready library audio files\n# TYPE sonzeer_audio_ready gauge\nsonzeer_audio_ready {audio}\n"
     );
     for (status, count) in queue {
-        body.push_str(&format!("sonzzer_jobs{{status=\"{status}\"}} {count}\n"));
+        body.push_str(&format!("sonzeer_jobs{{status=\"{status}\"}} {count}\n"));
     }
     Ok((
         StatusCode::OK,
@@ -229,7 +229,7 @@ pub fn build(state: AppState) -> Router {
                 header::ACCEPT,
                 header::RANGE,
                 header::IF_MATCH,
-                HeaderName::from_static("x-sonzzer-server-password"),
+                HeaderName::from_static("x-sonzeer-server-password"),
                 HeaderName::from_static("last-event-id"),
             ])
             .expose_headers([

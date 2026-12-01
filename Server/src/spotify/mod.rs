@@ -17,7 +17,7 @@ pub const SCOPES: &str = "user-read-private user-read-email playlist-read-privat
 fn cipher(cfg: &Config) -> Result<XChaCha20Poly1305> {
     let key = cfg
         .encryption_key
-        .ok_or_else(|| anyhow!("SONZZER_ENCRYPTION_KEY is not configured"))?;
+        .ok_or_else(|| anyhow!("SONZEER_ENCRYPTION_KEY is not configured"))?;
     XChaCha20Poly1305::new_from_slice(&key).map_err(|e| anyhow!("invalid encryption key: {e}"))
 }
 
