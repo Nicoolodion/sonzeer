@@ -1,0 +1,8 @@
+target
+.git
+.github
+data
+*.log
+.env
+docs
+nginx/certs

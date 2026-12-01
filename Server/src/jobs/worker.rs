@@ -1,0 +1,210 @@
+//! Worker loop: claim, execute, heartbeat, retry and reap.
+
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::jobs::events;
+use crate::jobs::kinds::JobKind;
+use crate::jobs::queue::{self, JobRow};
+use crate::state::AppState;
+
+pub fn spawn_workers(state: AppState) {
+    let concurrency = state.cfg.worker_concurrency.max(1);
+    for index in 0..concurrency {
+        let state = state.clone();
+        let worker_id = format!("worker-{index}-{}", Uuid::now_v7());
+        tokio::spawn(async move { worker_loop(state, worker_id).await });
+    }
+    let reaper_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            match queue::reap_expired(&reaper_state.db).await {
+                Ok((requeued, failed)) if requeued > 0 || failed > 0 => {
+                    tracing::warn!(requeued, failed, "reaped expired job leases");
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "job reaper failed"),
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
+}
+
+async fn worker_loop(state: AppState, worker_id: String) {
+    loop {
+        let claimed = queue::claim(&state.db, &worker_id, 900).await;
+        let job = match claimed {
+            Ok(Some(job)) => job,
+            Ok(None) => {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                continue;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "cannot claim a job");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+        let kind = JobKind::parse(&job.kind).unwrap_or(JobKind::Noop);
+        process(&state, &job, kind, &worker_id).await;
+    }
+}
+
+async fn process(state: &AppState, job: &JobRow, kind: JobKind, worker_id: &str) {
+    let heartbeat = {
+        let db = state.db.clone();
+        let id = job.id;
+        let worker_id = worker_id.to_string();
+        let lease = queue::lease_seconds(kind);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                match queue::heartbeat(&db, id, &worker_id, lease).await {
+                    Ok(true) => {}
+                    Ok(false) => return,
+                    Err(_) => return,
+                }
+            }
+        })
+    };
+
+    let result = dispatch(state, job, kind).await;
+    heartbeat.abort();
+
+    match result {
+        Ok(value) => {
+            if let Err(e) = queue::complete(&state.db, job.id, value.clone()).await {
+                tracing::error!(error = %e, job_id = %job.id, "cannot complete job");
+            }
+            let summary = value
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("succeeded")
+                .to_string();
+            let event_data = json!({
+                "status": summary,
+                "track_id": value.get("track_id").cloned().unwrap_or(Value::Null),
+                "playlist_id": value.get("playlist_id").cloned().unwrap_or(Value::Null),
+                "audio_id": value.get("audio_id").cloned().unwrap_or(Value::Null),
+            });
+            let _ = events::emit(
+                &state.db,
+                job.id,
+                job.user_id,
+                &job.kind,
+                "succeeded",
+                Some("done"),
+                Some(100.0),
+                &summary,
+                event_data,
+            )
+            .await;
+        }
+        Err(e) => {
+            let cancelled = queue::is_cancelled(&state.db, job.id)
+                .await
+                .unwrap_or(false);
+            if cancelled {
+                let _ = queue::mark_cancelled(&state.db, job.id).await;
+                let _ = events::emit(
+                    &state.db,
+                    job.id,
+                    job.user_id,
+                    &job.kind,
+                    "cancelled",
+                    Some("cancelled"),
+                    None,
+                    "cancelled",
+                    json!({}),
+                )
+                .await;
+                return;
+            }
+            let message = format!("{e:#}");
+            let retry = kind.retryable();
+            let status = queue::fail(&state.db, job.id, &message, retry)
+                .await
+                .unwrap_or("failed");
+            let _ = events::emit(
+                &state.db,
+                job.id,
+                job.user_id,
+                &job.kind,
+                if status == "queued" {
+                    "queued"
+                } else {
+                    "failed"
+                },
+                Some("failed"),
+                None,
+                &message.chars().take(500).collect::<String>(),
+                json!({"retry": status == "queued"}),
+            )
+            .await;
+            tracing::warn!(job_id = %job.id, kind = job.kind, error = %message, "job failed");
+        }
+    }
+}
+
+async fn dispatch(state: &AppState, job: &JobRow, kind: JobKind) -> Result<Value> {
+    match kind {
+        JobKind::FetchAudio => {
+            let _global = state.fetch_sem.clone().acquire_owned().await?;
+            let _user = match job.user_id {
+                Some(user) => Some(state.user_fetch_sem(user).await.acquire_owned().await?),
+                None => None,
+            };
+            crate::acquisition::pipeline::run_fetch(state, job).await
+        }
+        JobKind::FetchPreview => {
+            let _preview = state
+                .preview_sem
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|e| anyhow!("semaphore: {e}"))?;
+            crate::acquisition::pipeline::run_fetch(state, job).await
+        }
+        JobKind::PromotePreview => crate::acquisition::pipeline::promote_preview(state, job).await,
+        JobKind::CleanupPreviews => {
+            crate::acquisition::pipeline::cleanup_previews(state, job).await
+        }
+        JobKind::RecheckLossless => crate::acquisition::pipeline::run_recheck(state, job).await,
+        JobKind::ImportSpotifyPlaylist => crate::spotify::import::run_import(state, job).await,
+        JobKind::SyncSpotifyPlaylist => crate::spotify::import::run_sync(state, job).await,
+        JobKind::PushSpotifyPlaylist => crate::spotify::push::run_push(state, job).await,
+        JobKind::SpotifyTokenRefresh => crate::spotify::client::refresh_expiring(state)
+            .await
+            .map_err(|e| anyhow!("{e}")),
+        JobKind::CleanupJobEvents => {
+            let deleted =
+                sqlx::query("DELETE FROM job_events WHERE created_at < now() - interval '7 days'")
+                    .execute(&state.db)
+                    .await?
+                    .rows_affected();
+            Ok(json!({"status": "ok", "deleted": deleted}))
+        }
+        JobKind::LibraryScan => crate::admin::maintenance::scan_library(state).await,
+        JobKind::Noop => {
+            for (pct, msg) in [(10.0, "starting"), (50.0, "halfway"), (90.0, "almost done")] {
+                events::emit(
+                    &state.db,
+                    job.id,
+                    job.user_id,
+                    &job.kind,
+                    "running",
+                    Some("progress"),
+                    Some(pct),
+                    msg,
+                    json!({}),
+                )
+                .await?;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            Ok(json!({"status": "ok"}))
+        }
+    }
+}
