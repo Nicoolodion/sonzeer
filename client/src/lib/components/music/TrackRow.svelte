@@ -5,7 +5,7 @@
 
   import { library, player as playerApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
-  import { qk } from '$lib/api/queries';
+  import { invalidateFavorite } from '$lib/api/queries';
   import type { Track } from '$lib/api/types';
   import { formatDuration, qualityLabel } from '$lib/audio/format';
   import { addToQueue, playTracks } from '$lib/audio/playback';
@@ -104,9 +104,7 @@
       if (next) await library.favorite(track.id);
       else await library.unfavorite(track.id);
       if (player.item?.track_id === track.id) player.setFavorite(track.id, next);
-      const id = profile.profile?.id ?? 'unknown';
-      void queryClient.invalidateQueries({ queryKey: qk.favorites(id) });
-      void queryClient.invalidateQueries({ queryKey: ['library', id] });
+      invalidateFavorite(queryClient, profile.profile?.id ?? 'unknown');
     } catch (error) {
       favorite = !next;
       toast.error(errorMessage(error));

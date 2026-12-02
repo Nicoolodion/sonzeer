@@ -172,11 +172,14 @@ export const catalog = {
   track: (id: string) => get<TrackDetail>(`/api/v1/tracks/${id}`),
   albums: (query: Query = {}) => get<ListResponse<Album>>('/api/v1/albums', query),
   album: (id: string) => get<Album>(`/api/v1/albums/${id}`),
-  albumTracks: (id: string) => get<ListResponse<Track>>(`/api/v1/albums/${id}/tracks`),
+  albumTracks: (id: string, query: Query = {}) =>
+    get<ListResponse<Track>>(`/api/v1/albums/${id}/tracks`, query),
   artists: (query: Query = {}) => get<ListResponse<Artist>>('/api/v1/artists', query),
   artist: (id: string) => get<Artist>(`/api/v1/artists/${id}`),
-  artistAlbums: (id: string) => get<ListResponse<Album>>(`/api/v1/artists/${id}/albums`),
-  artistTracks: (id: string) => get<ListResponse<Track>>(`/api/v1/artists/${id}/tracks`),
+  artistAlbums: (id: string, query: Query = {}) =>
+    get<ListResponse<Album>>(`/api/v1/artists/${id}/albums`, query),
+  artistTracks: (id: string, query: Query = {}) =>
+    get<ListResponse<Track>>(`/api/v1/artists/${id}/tracks`, query),
   save: (id: string) =>
     post<{ saved: boolean; job_id?: string | null }>(`/api/v1/tracks/${id}/save`),
   unsave: (id: string) => del<{ saved: boolean }>(`/api/v1/tracks/${id}/save`),
@@ -235,7 +238,9 @@ export const playlists = {
   syncIssues: (id: string) => get<ListResponse<unknown>>(`/api/v1/playlists/${id}/sync-issues`),
   sync: (id: string) => post<unknown>(`/api/v1/playlists/${id}/sync`),
   syncSpotify: (id: string, direction: 'push' | 'pull') =>
-    post<unknown>(`/api/v1/playlists/${id}/sync/spotify`, { direction })
+    post<unknown>(
+      direction === 'pull' ? `/api/v1/playlists/${id}/sync` : `/api/v1/playlists/${id}/sync/spotify`
+    )
 };
 
 // -- Jobs and events --------------------------------------------------------

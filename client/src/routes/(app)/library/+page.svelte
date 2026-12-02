@@ -23,7 +23,8 @@
   let tab = $state<'songs' | 'albums' | 'artists'>('songs');
   let sort = $state<'added_at' | 'title' | 'artist'>('added_at');
   let extra: Track[] = $state([]);
-  let extraCursor: string | null = $state(null);
+  /** undefined = no extra page requested yet, null = no further pages. */
+  let extraCursor = $state<string | null | undefined>(undefined);
   let loadingMore = $state(false);
 
   const songs = createQuery(() => ({
@@ -36,15 +37,22 @@
   }));
 
   let lastSort = '';
+  let lastPageSignature = '';
   $effect(() => {
-    if (lastSort !== sort) {
+    // Drop appended pages when the sort changes or the first page is
+    // refetched with different tracks; otherwise the list could repeat a
+    // track (keyed each) or show entries from the wrong sort order.
+    const signature = (songs.data?.items ?? []).map((track) => track.id).join(',');
+    if (lastSort !== sort || lastPageSignature !== signature) {
       lastSort = sort;
+      lastPageSignature = signature;
       extra = [];
-      extraCursor = null;
+      extraCursor = undefined;
     }
   });
 
   const tracks = $derived([...(songs.data?.items ?? []), ...extra]);
+  const hasMore = $derived(extraCursor === undefined ? !!songs.data?.next_cursor : !!extraCursor);
 
   const libraryAlbums = $derived.by(() => {
     const seen = new Map<string, import('$lib/api/types').Album>();
@@ -85,7 +93,7 @@
   }
 
   async function loadMore() {
-    const cursor = extraCursor ?? songs.data?.next_cursor ?? null;
+    const cursor = extraCursor === undefined ? (songs.data?.next_cursor ?? null) : extraCursor;
     if (!cursor) return;
     loadingMore = true;
     try {
@@ -136,7 +144,7 @@
         emptyTitle="Your library is empty"
         emptyDetail="Save a song or import a playlist to see it here."
       />
-      {#if songs.data?.next_cursor || extraCursor}
+      {#if hasMore}
         <div class="more">
           <button onclick={loadMore} disabled={loadingMore}
             >{loadingMore ? 'Loading…' : 'Load more'}</button

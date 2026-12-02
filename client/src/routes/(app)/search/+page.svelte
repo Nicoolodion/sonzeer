@@ -40,9 +40,11 @@
     const next = q.trim();
     const timer = setTimeout(() => {
       if (next.length >= 2) debounced = next;
-      if (next !== (page.url.searchParams.get('q') ?? '') && next.length >= 2) {
+      const current = page.url.searchParams.get('q') ?? '';
+      if (next !== current) {
         const url = new URL(page.url);
-        url.searchParams.set('q', next);
+        if (next.length >= 2) url.searchParams.set('q', next);
+        else url.searchParams.delete('q');
         history.replaceState(history.state, '', url);
       }
     }, 320);

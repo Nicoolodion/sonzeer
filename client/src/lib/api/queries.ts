@@ -26,14 +26,18 @@ export const qk = {
   previews: (profileId: string) => ['previews', profileId] as const
 };
 
+function keyWithParams(base: readonly unknown[], params: Params): readonly unknown[] {
+  return Object.keys(params).length > 0 ? [...base, params] : base;
+}
+
 export const queries = {
   library: (profileId: string, params: Params = {}) => ({
     queryKey: qk.library(profileId, params),
     queryFn: () => library.list(params)
   }),
-  favorites: (profileId: string) => ({
-    queryKey: qk.favorites(profileId),
-    queryFn: () => library.list({ favorites: true, limit: 100 })
+  favorites: (profileId: string, params: Params = {}) => ({
+    queryKey: keyWithParams(qk.favorites(profileId), params),
+    queryFn: () => library.list({ favorites: true, limit: 100, ...params })
   }),
   history: (profileId: string) => ({
     queryKey: qk.history(profileId),
@@ -47,21 +51,21 @@ export const queries = {
     queryKey: qk.album(profileId, id),
     queryFn: () => catalog.album(id)
   }),
-  albumTracks: (profileId: string, id: string) => ({
-    queryKey: qk.albumTracks(profileId, id),
-    queryFn: () => catalog.albumTracks(id)
+  albumTracks: (profileId: string, id: string, params: Params = {}) => ({
+    queryKey: keyWithParams(qk.albumTracks(profileId, id), params),
+    queryFn: () => catalog.albumTracks(id, params)
   }),
   artist: (profileId: string, id: string) => ({
     queryKey: qk.artist(profileId, id),
     queryFn: () => catalog.artist(id)
   }),
-  artistAlbums: (profileId: string, id: string) => ({
-    queryKey: qk.artistAlbums(profileId, id),
-    queryFn: () => catalog.artistAlbums(id)
+  artistAlbums: (profileId: string, id: string, params: Params = {}) => ({
+    queryKey: keyWithParams(qk.artistAlbums(profileId, id), params),
+    queryFn: () => catalog.artistAlbums(id, params)
   }),
-  artistTracks: (profileId: string, id: string) => ({
-    queryKey: qk.artistTracks(profileId, id),
-    queryFn: () => catalog.artistTracks(id)
+  artistTracks: (profileId: string, id: string, params: Params = {}) => ({
+    queryKey: keyWithParams(qk.artistTracks(profileId, id), params),
+    queryFn: () => catalog.artistTracks(id, params)
   }),
   playlists: (profileId: string) => ({
     queryKey: qk.playlists(profileId),
@@ -80,6 +84,21 @@ export const queries = {
     queryFn: () => jobs.list({ limit: 50 })
   })
 };
+
+/** Invalidate every cache that renders a track's favorite state. */
+export function invalidateFavorite(client: QueryClient, profileId: string): void {
+  for (const queryKey of [
+    ['library', profileId],
+    ['favorites', profileId],
+    ['playlist-tracks', profileId],
+    ['album-tracks', profileId],
+    ['artist-tracks', profileId],
+    ['search', profileId],
+    ['track', profileId]
+  ]) {
+    void client.invalidateQueries({ queryKey });
+  }
+}
 
 /** Map a job event onto the caches it can invalidate. */
 export function invalidateForJob(client: QueryClient, profileId: string, event: JobEvent): void {
@@ -105,6 +124,9 @@ export function invalidateForJob(client: QueryClient, profileId: string, event: 
       void client.invalidateQueries({ queryKey: ['playlist-tracks', profileId] });
       void client.invalidateQueries({ queryKey: ['playlist', profileId] });
       void client.invalidateQueries({ queryKey: ['playlists', profileId] });
+      void client.invalidateQueries({ queryKey: ['album-tracks', profileId] });
+      void client.invalidateQueries({ queryKey: ['artist-tracks', profileId] });
+      void client.invalidateQueries({ queryKey: ['search', profileId] });
     }
   }
   if (event.kind === 'fetch_preview') {

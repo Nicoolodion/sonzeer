@@ -15,7 +15,7 @@
 
   import { library, player as playerApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
-  import { qk } from '$lib/api/queries';
+  import { invalidateFavorite } from '$lib/api/queries';
   import { formatDuration, qualityLabel } from '$lib/audio/format';
   import { player } from '$lib/stores/player.svelte';
   import { profile } from '$lib/stores/profile.svelte';
@@ -43,8 +43,7 @@
     try {
       if (next) await library.favorite(item.track_id);
       else await library.unfavorite(item.track_id);
-      const id = profile.profile?.id ?? 'unknown';
-      void queryClient.invalidateQueries({ queryKey: qk.favorites(id) });
+      invalidateFavorite(queryClient, profile.profile?.id ?? 'unknown');
     } catch (error) {
       player.setFavorite(item.track_id, !next);
       toast.error(errorMessage(error));

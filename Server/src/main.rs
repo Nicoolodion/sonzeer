@@ -247,9 +247,12 @@ async fn run(command: Command) -> Result<()> {
                 .await
                 .with_context(|| format!("cannot bind {bind}"))?;
             tracing::info!(address = %bind, "HTTP API listening");
-            axum::serve(listener, router)
-                .with_graceful_shutdown(shutdown_signal())
-                .await?;
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
             Ok(())
         }
     }

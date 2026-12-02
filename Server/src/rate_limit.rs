@@ -4,11 +4,17 @@
 //! are IP addresses for pre-auth routes and user ids afterwards.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::http::HeaderMap;
 use tokio::sync::Mutex;
+
+tokio::task_local! {
+    /// Peer address installed by the request-context middleware.
+    pub static PEER_IP: Option<IpAddr>;
+}
 
 #[derive(Clone)]
 pub struct RateLimiter {
@@ -78,6 +84,9 @@ pub fn client_ip(headers: &HeaderMap, trust_proxy: bool) -> String {
                 return real.to_string();
             }
         }
+    }
+    if let Ok(Some(ip)) = PEER_IP.try_with(|ip| *ip) {
+        return ip.to_string();
     }
     // Without `ConnectInfo` there is no trustworthy peer address. A shared
     // "unknown" key is stricter than honouring spoofable headers.

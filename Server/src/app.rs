@@ -1,8 +1,9 @@
 //! Router composition and middleware.
 
+use std::net::SocketAddr;
 use std::time::Duration;
 
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -26,6 +27,7 @@ use crate::library;
 use crate::openapi;
 use crate::playlists;
 use crate::previews;
+use crate::rate_limit;
 use crate::spotify;
 use crate::state::AppState;
 use crate::streaming;
@@ -34,6 +36,10 @@ use crate::web::status_page;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 async fn request_context(State(_state): State<AppState>, req: Request, next: Next) -> Response {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|connect| connect.0.ip());
     let incoming = req
         .headers()
         .get("x-request-id")
@@ -42,7 +48,9 @@ async fn request_context(State(_state): State<AppState>, req: Request, next: Nex
         .map(str::to_string)
         .unwrap_or_else(|| Uuid::now_v7().to_string());
 
-    let mut response = REQUEST_ID.scope(incoming.clone(), next.run(req)).await;
+    let mut response = rate_limit::PEER_IP
+        .scope(peer, REQUEST_ID.scope(incoming.clone(), next.run(req)))
+        .await;
     if let Ok(value) = HeaderValue::from_str(&incoming) {
         response.headers_mut().insert("x-request-id", value);
     }
@@ -106,6 +114,12 @@ async fn openapi_handler(
         let claims = auth::tokens::verify_access_token(&state.cfg, token)
             .map_err(|_| AppError::unauthorized("invalid_credentials", "Invalid token"))?;
         let user = auth::extractors::load_user(&state, claims.sub).await?;
+        if user.token_version != claims.token_version {
+            return Err(AppError::unauthorized(
+                "invalid_credentials",
+                "Access token has been revoked",
+            ));
+        }
         if !user.is_admin() {
             return Err(AppError::forbidden(
                 "forbidden",

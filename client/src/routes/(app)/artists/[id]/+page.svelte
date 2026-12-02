@@ -1,13 +1,19 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { createQuery } from '@tanstack/svelte-query';
+  import { toast } from 'svelte-sonner';
+
+  import { catalog } from '$lib/api/client';
+  import { errorMessage } from '$lib/api/errors';
   import { queries } from '$lib/api/queries';
+  import type { Album, Track } from '$lib/api/types';
   import { profile } from '$lib/stores/profile.svelte';
   import AlbumCard from '$lib/components/music/AlbumCard.svelte';
   import TrackList from '$lib/components/music/TrackList.svelte';
   import Cover from '$lib/components/music/Cover.svelte';
   import Spinner from '$lib/components/primitives/Spinner.svelte';
 
+  const PAGE_SIZE = 60;
   const artistId = $derived(page.params.id ?? '');
   const profileId = $derived(profile.profile?.id ?? '');
   const artist = createQuery(() => ({
@@ -15,13 +21,82 @@
     enabled: !!artistId
   }));
   const albums = createQuery(() => ({
-    ...queries.artistAlbums(profileId, artistId),
+    ...queries.artistAlbums(profileId, artistId, { limit: PAGE_SIZE }),
     enabled: !!artistId
   }));
   const tracks = createQuery(() => ({
-    ...queries.artistTracks(profileId, artistId),
+    ...queries.artistTracks(profileId, artistId, { limit: PAGE_SIZE }),
     enabled: !!artistId
   }));
+
+  let extraAlbums: Album[] = $state([]);
+  let extraAlbumCursor = $state<string | null | undefined>(undefined);
+  let loadingMoreAlbums = $state(false);
+  let lastAlbumSignature = '';
+
+  let extraTracks: Track[] = $state([]);
+  let extraTrackCursor = $state<string | null | undefined>(undefined);
+  let loadingMoreTracks = $state(false);
+  let lastTrackSignature = '';
+
+  $effect(() => {
+    const signature = (albums.data?.items ?? []).map((album) => album.id).join(',');
+    if (signature !== lastAlbumSignature) {
+      lastAlbumSignature = signature;
+      extraAlbums = [];
+      extraAlbumCursor = undefined;
+    }
+  });
+
+  $effect(() => {
+    const signature = (tracks.data?.items ?? []).map((track) => track.id).join(',');
+    if (signature !== lastTrackSignature) {
+      lastTrackSignature = signature;
+      extraTracks = [];
+      extraTrackCursor = undefined;
+    }
+  });
+
+  const albumItems = $derived([...(albums.data?.items ?? []), ...extraAlbums]);
+  const trackItems = $derived([...(tracks.data?.items ?? []), ...extraTracks]);
+  const hasMoreAlbums = $derived(
+    extraAlbumCursor === undefined ? !!albums.data?.next_cursor : !!extraAlbumCursor
+  );
+  const hasMoreTracks = $derived(
+    extraTrackCursor === undefined ? !!tracks.data?.next_cursor : !!extraTrackCursor
+  );
+
+  async function loadMoreAlbums() {
+    const cursor =
+      extraAlbumCursor === undefined ? (albums.data?.next_cursor ?? null) : extraAlbumCursor;
+    if (!cursor) return;
+    loadingMoreAlbums = true;
+    try {
+      const page = await catalog.artistAlbums(artistId, { limit: PAGE_SIZE, cursor });
+      extraAlbums = [...extraAlbums, ...page.items];
+      extraAlbumCursor = page.next_cursor ?? null;
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      loadingMoreAlbums = false;
+    }
+  }
+
+  async function loadMoreTracks() {
+    const cursor =
+      extraTrackCursor === undefined ? (tracks.data?.next_cursor ?? null) : extraTrackCursor;
+    if (!cursor) return;
+    loadingMoreTracks = true;
+    try {
+      const page = await catalog.artistTracks(artistId, { limit: PAGE_SIZE, cursor });
+      extraTracks = [...extraTracks, ...page.items];
+      extraTrackCursor = page.next_cursor ?? null;
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      loadingMoreTracks = false;
+    }
+  }
 </script>
 
 {#if artist.isLoading}
@@ -39,16 +114,30 @@
       </div>
     </header>
 
-    {#if (albums.data?.items.length ?? 0) > 0}
+    {#if albumItems.length > 0}
       <h2>Albums</h2>
       <div class="grid">
-        {#each albums.data?.items ?? [] as album (album.id)}<AlbumCard {album} />{/each}
+        {#each albumItems as album (album.id)}<AlbumCard {album} />{/each}
       </div>
+      {#if hasMoreAlbums}
+        <div class="more">
+          <button onclick={loadMoreAlbums} disabled={loadingMoreAlbums}
+            >{loadingMoreAlbums ? 'Loading…' : 'Load more albums'}</button
+          >
+        </div>
+      {/if}
     {/if}
 
-    {#if (tracks.data?.items.length ?? 0) > 0}
+    {#if trackItems.length > 0}
       <h2>Top tracks</h2>
-      <TrackList tracks={tracks.data?.items ?? []} />
+      <TrackList tracks={trackItems} />
+      {#if hasMoreTracks}
+        <div class="more">
+          <button onclick={loadMoreTracks} disabled={loadingMoreTracks}
+            >{loadingMoreTracks ? 'Loading…' : 'Load more tracks'}</button
+          >
+        </div>
+      {/if}
     {/if}
   </div>
 {/if}
@@ -99,6 +188,19 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: 18px;
+  }
+  .more {
+    display: grid;
+    place-items: center;
+    padding: 22px;
+  }
+  .more button {
+    padding: 9px 20px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-1);
+    color: var(--text);
+    cursor: pointer;
   }
   @media (max-width: 700px) {
     header {

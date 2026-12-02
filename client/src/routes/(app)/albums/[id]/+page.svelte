@@ -4,8 +4,10 @@
   import { Play, Shuffle } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
+  import { catalog } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
   import { queries } from '$lib/api/queries';
+  import type { Track } from '$lib/api/types';
   import { formatLongDuration } from '$lib/audio/format';
   import { playTracks } from '$lib/audio/playback';
   import { profile } from '$lib/stores/profile.svelte';
@@ -13,16 +15,48 @@
   import TrackList from '$lib/components/music/TrackList.svelte';
   import Spinner from '$lib/components/primitives/Spinner.svelte';
 
+  const PAGE_SIZE = 60;
   const albumId = $derived(page.params.id ?? '');
   const profileId = $derived(profile.profile?.id ?? '');
   const album = createQuery(() => ({ ...queries.album(profileId, albumId), enabled: !!albumId }));
   const tracks = createQuery(() => ({
-    ...queries.albumTracks(profileId, albumId),
+    ...queries.albumTracks(profileId, albumId, { limit: PAGE_SIZE }),
     enabled: !!albumId
   }));
 
-  const list = $derived(tracks.data?.items ?? []);
+  let extra: Track[] = $state([]);
+  /** undefined = no extra page requested yet, null = no further pages. */
+  let extraCursor = $state<string | null | undefined>(undefined);
+  let loadingMore = $state(false);
+  let lastPageSignature = '';
+
+  $effect(() => {
+    const signature = (tracks.data?.items ?? []).map((track) => track.id).join(',');
+    if (signature !== lastPageSignature) {
+      lastPageSignature = signature;
+      extra = [];
+      extraCursor = undefined;
+    }
+  });
+
+  const list = $derived([...(tracks.data?.items ?? []), ...extra]);
   const total = $derived(list.reduce((sum, track) => sum + (track.duration_ms ?? 0), 0));
+  const hasMore = $derived(extraCursor === undefined ? !!tracks.data?.next_cursor : !!extraCursor);
+
+  async function loadMore() {
+    const cursor = extraCursor === undefined ? (tracks.data?.next_cursor ?? null) : extraCursor;
+    if (!cursor) return;
+    loadingMore = true;
+    try {
+      const page = await catalog.albumTracks(albumId, { limit: PAGE_SIZE, cursor });
+      extra = [...extra, ...page.items];
+      extraCursor = page.next_cursor ?? null;
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      loadingMore = false;
+    }
+  }
 
   async function play(start = 0) {
     await playTracks(list, start).catch((error) => toast.error(errorMessage(error)));
@@ -70,6 +104,13 @@
       </div>
     </header>
     <TrackList tracks={list} showAlbum={false} />
+    {#if hasMore}
+      <div class="more">
+        <button onclick={loadMore} disabled={loadingMore}
+          >{loadingMore ? 'Loading…' : 'Load more tracks'}</button
+        >
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -119,6 +160,19 @@
     display: flex;
     gap: 8px;
     margin-top: 18px;
+  }
+  .more {
+    display: grid;
+    place-items: center;
+    padding: 22px;
+  }
+  .more button {
+    padding: 9px 20px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-1);
+    color: var(--text);
+    cursor: pointer;
   }
   .primary {
     display: inline-flex;

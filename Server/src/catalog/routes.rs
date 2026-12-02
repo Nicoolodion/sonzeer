@@ -394,8 +394,9 @@ pub async fn album_tracks(
     State(state): State<AppState>,
     user: AuthUser,
     Path(album_id): Path<Uuid>,
+    Query(query): Query<LimitQuery>,
 ) -> ApiResult<Json<ListResponse<TrackDto>>> {
-    let page = search::Pagination::parse(None, None);
+    let page = search::Pagination::parse(query.limit, query.cursor.as_deref());
     let items = search::list_tracks(
         &state,
         user.id,
@@ -405,14 +406,12 @@ pub async fn album_tracks(
         None,
         false,
         false,
-        search::TrackOrder::Relevance,
+        search::TrackOrder::Album,
         page,
     )
     .await?;
-    Ok(Json(ListResponse {
-        items,
-        next_cursor: None,
-    }))
+    let next_cursor = page.next_cursor(items.len());
+    Ok(Json(ListResponse { items, next_cursor }))
 }
 
 pub async fn list_artists(
@@ -441,21 +440,21 @@ pub async fn artist_albums(
     State(state): State<AppState>,
     _user: AuthUser,
     Path(artist_id): Path<Uuid>,
+    Query(query): Query<LimitQuery>,
 ) -> ApiResult<Json<ListResponse<AlbumDto>>> {
-    let page = search::Pagination::parse(None, None);
+    let page = search::Pagination::parse(query.limit, query.cursor.as_deref());
     let items = search::list_albums(&state, None, Some(artist_id), page).await?;
-    Ok(Json(ListResponse {
-        items,
-        next_cursor: None,
-    }))
+    let next_cursor = page.next_cursor(items.len());
+    Ok(Json(ListResponse { items, next_cursor }))
 }
 
 pub async fn artist_tracks(
     State(state): State<AppState>,
     user: AuthUser,
     Path(artist_id): Path<Uuid>,
+    Query(query): Query<LimitQuery>,
 ) -> ApiResult<Json<ListResponse<TrackDto>>> {
-    let page = search::Pagination::parse(None, None);
+    let page = search::Pagination::parse(query.limit, query.cursor.as_deref());
     let items = search::list_tracks(
         &state,
         user.id,
@@ -465,14 +464,12 @@ pub async fn artist_tracks(
         None,
         false,
         false,
-        search::TrackOrder::Relevance,
+        search::TrackOrder::Artist,
         page,
     )
     .await?;
-    Ok(Json(ListResponse {
-        items,
-        next_cursor: None,
-    }))
+    let next_cursor = page.next_cursor(items.len());
+    Ok(Json(ListResponse { items, next_cursor }))
 }
 
 pub async fn track_cover(
@@ -842,6 +839,10 @@ mod tests {
         assert_eq!(
             TrackOrder::parse(Some("artist"), TrackOrder::Relevance),
             TrackOrder::Artist
+        );
+        assert_eq!(
+            TrackOrder::parse(Some("album"), TrackOrder::Relevance),
+            TrackOrder::Album
         );
         assert_eq!(
             TrackOrder::parse(Some("bogus"), TrackOrder::AddedAt),

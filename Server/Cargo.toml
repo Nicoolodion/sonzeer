@@ -1,6 +1,6 @@
 [package]
 name = "sonzeer"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 rust-version = "1.90"
 description = "Sonzeer music server: catalog, acquisition, streaming and Spotify sync"

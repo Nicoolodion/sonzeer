@@ -28,6 +28,8 @@ pub enum TrackOrder {
     Title,
     /// Alphabetical by artist, then title.
     Artist,
+    /// Album running order: disc, then track number, then title.
+    Album,
 }
 
 impl TrackOrder {
@@ -38,6 +40,7 @@ impl TrackOrder {
             Some("added_at") | Some("recent") | Some("recently_added") => Self::AddedAt,
             Some("title") => Self::Title,
             Some("artist") => Self::Artist,
+            Some("album") => Self::Album,
             Some("relevance") => Self::Relevance,
             _ => default,
         }
@@ -60,6 +63,10 @@ impl TrackOrder {
             Self::Title => "ORDER BY t.normalized_title ASC NULLS LAST, t.created_at DESC",
             Self::Artist => {
                 "ORDER BY ar.name ASC NULLS LAST, t.normalized_title ASC NULLS LAST, t.created_at DESC"
+            }
+            Self::Album => {
+                "ORDER BY t.disc_number ASC NULLS LAST, t.track_number ASC NULLS LAST, \
+                 t.normalized_title ASC NULLS LAST, t.created_at ASC"
             }
         }
     }

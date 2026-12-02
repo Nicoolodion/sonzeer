@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { Plus, Search, X } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
@@ -140,7 +141,14 @@
   </div>
 
   <footer>
-    <a href="/playlists" onclick={onclose}>Manage playlists</a>
+    <a
+      href="/playlists"
+      onclick={(event) => {
+        event.preventDefault();
+        onclose();
+        void goto('/playlists');
+      }}>Manage playlists</a
+    >
   </footer>
 </div>
 

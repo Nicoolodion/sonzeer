@@ -348,11 +348,15 @@ pub async fn add_tracks(
     let playlist = load_playlist(&state, playlist_id).await?;
     require_owner(&playlist, &user)?;
 
-    let mut wanted: Vec<Uuid> = body.track_ids.unwrap_or_default();
+    let mut requested: Vec<Uuid> = body.track_ids.unwrap_or_default();
     if let Some(single) = body.track_id {
-        wanted.push(single);
+        requested.push(single);
     }
-    wanted.dedup();
+    let mut seen = std::collections::HashSet::new();
+    let wanted: Vec<Uuid> = requested
+        .into_iter()
+        .filter(|track_id| seen.insert(*track_id))
+        .collect();
     if wanted.is_empty() {
         return Err(AppError::validation("track_id or track_ids is required"));
     }

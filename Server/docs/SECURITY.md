@@ -68,8 +68,11 @@ deployment should move it to a shared store.
   Dynamic SQL is limited to static fragments with bound parameters.
 - Paths: storage keys are server-generated UUIDs. There are no user-supplied
   path segments; `LocalStorage::absolute` also rejects `..` in debug builds.
-- Cover fetching: only `https://` URLs from provider metadata, 8 MB cap,
-  `image/*` content types, short timeout, redirects capped at 5.
+- Cover fetching: only `https://` URLs without embedded credentials, every
+  resolved address must be public (loopback, private, link-local, CGNAT and
+  reserved ranges are rejected), redirects are not followed, the download is
+  pinned to the validated address, the body is capped at 8 MB while streaming
+  and only JPEG/PNG/WebP/GIF content types are accepted.
 - Provider URLs are fixed hosts (Deezer, Spotify, archive.org, Jamendo,
   itunes). No arbitrary URL fetch endpoint exists.
 - OAuth state is 32 random bytes, hashed at rest, single-use, 10 min TTL; PKCE

@@ -763,50 +763,20 @@ fn map_source(source: &str) -> &'static str {
 }
 
 async fn fetch_cover(state: &AppState, row: &TrackRow) -> Option<(Vec<u8>, String)> {
-    let mut bytes: Option<Vec<u8>> = None;
-    let mut mime = "image/jpeg".to_string();
-    if let Some(url) = row
-        .cover_url
-        .as_deref()
-        .filter(|u| u.starts_with("https://"))
-    {
-        if let Ok(resp) = state
-            .http
-            .get(url)
-            .timeout(Duration::from_secs(12))
-            .send()
-            .await
-        {
-            if resp.status().is_success() {
-                let ct = resp
-                    .headers()
-                    .get(reqwest::header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("image/jpeg")
-                    .split(';')
-                    .next()
-                    .unwrap_or("image/jpeg")
-                    .trim()
-                    .to_lowercase();
-                if ct.starts_with("image/") {
-                    if let Ok(body) = resp.bytes().await {
-                        if !body.is_empty() && body.len() < 8 * 1024 * 1024 {
-                            mime = ct;
-                            bytes = Some(body.to_vec());
-                        }
-                    }
+    let mut fetched = match row.cover_url.as_deref() {
+        Some(url) => crate::catalog::covers::fetch_cover_bytes(url).await,
+        None => None,
+    };
+    if fetched.is_none() {
+        if let Some(path) = &row.cover_path {
+            if let Ok(data) = tokio::fs::read(state.storage.absolute(path)).await {
+                if !data.is_empty() && data.len() <= crate::catalog::covers::MAX_COVER_BYTES {
+                    fetched = Some((data, "image/jpeg".to_string()));
                 }
             }
         }
     }
-    if bytes.is_none() {
-        if let Some(path) = &row.cover_path {
-            if let Ok(data) = tokio::fs::read(state.storage.absolute(path)).await {
-                bytes = Some(data);
-            }
-        }
-    }
-    let bytes = bytes?;
+    let (bytes, mime) = fetched?;
     // Cache by content hash and link it to the track when possible.
     let hash = blake3::hash(&bytes).to_hex().to_string();
     let key = paths::cover_key(&hash);
