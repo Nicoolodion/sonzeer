@@ -211,16 +211,27 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
-
+      # The hosted runner already has the Android SDK. Do not use
+      # android-actions/setup-android: its default package list still contains
+      # the removed `tools` package and fails before the build starts.
       - name: Android NDK
+        id: setup-ndk
         uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r27c
-          add-to-path: true
+          ndk-version: r29
+          local-cache: true
+
+      # Work around nttld/setup-ndk#518 on Linux.
+      - name: Restore Android NDK symlinks
+        run: |
+          directory="${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          find "$directory" -type l | while read link; do
+            current_target=$(readlink "$link")
+            new_target="$directory/$(basename "$current_target")"
+            ln -sf "$new_target" "$link"
+          done
 
       - uses: pnpm/action-setup@v4
         with:
@@ -245,6 +256,8 @@ jobs:
 
       - name: Initialise Android project
         run: pnpm tauri android init --ci
+        env:
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
 
       - name: Build APK
         run: |
@@ -255,6 +268,7 @@ jobs:
             pnpm tauri android build --apk --debug --ci
           fi
         env:
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
