@@ -256,6 +256,9 @@
             <a class="link" href="/settings/spotify">Manage sync</a>
           {:else}
             <button class="link" onclick={connectSpotify}>Link Spotify</button>
+            {#if spotifyFallbackLink}
+              <button class="link" onclick={copySpotifyLink}>Copy Spotify link</button>
+            {/if}
           {/if}
         </div>
       </div>
