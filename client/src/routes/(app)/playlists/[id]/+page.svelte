@@ -162,9 +162,18 @@
   async function fetchMissing() {
     try {
       const result = await playlistsApi.fetch(playlistId);
-      const count = result.jobs.length;
-      if (count === 0) toast.info('Every track here is already available');
-      else toast.success(`Queued ${count} fetch ${count === 1 ? 'job' : 'jobs'}`);
+      const missing = result.missing;
+      if (result.syncing) {
+        toast.info(
+          missing > 0
+            ? `Checking Spotify for new tracks and fetching ${missing} missing ${missing === 1 ? 'song' : 'songs'}`
+            : 'Checking Spotify for new tracks…'
+        );
+      } else if (missing === 0) {
+        toast.info('Every track here is already available');
+      } else {
+        toast.success(`Queued ${missing} fetch ${missing === 1 ? 'job' : 'jobs'}`);
+      }
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -254,7 +263,11 @@
           >
           <button class="ghost" onclick={playShuffled}><Shuffle size={15} /> Shuffle</button>
           <button class="ghost" onclick={openAdd}><Plus size={15} /> Add tracks</button>
-          <button class="ghost" onclick={fetchMissing}><RefreshCw size={15} /> Fetch missing</button
+          <button class="ghost" onclick={fetchMissing}
+            ><RefreshCw size={15} />
+            {detail.data.source === 'spotify' && detail.data.sync_enabled
+              ? 'Sync & fetch missing'
+              : 'Fetch missing'}</button
           >
           <button class="ghost" onclick={recheck}>Recheck lossless</button>
           <button

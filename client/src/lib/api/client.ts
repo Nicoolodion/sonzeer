@@ -211,9 +211,9 @@ export const playlists = {
   list: () => get<ListResponse<Playlist>>('/api/v1/playlists'),
   get: (id: string) => get<PlaylistDetail>(`/api/v1/playlists/${id}`),
   create: (input: { name: string; description?: string; is_public?: boolean }) =>
-    post<PlaylistDetail>('/api/v1/playlists', input),
+    post<{ id: string; job_id: string | null }>('/api/v1/playlists', input),
   update: (id: string, input: { name?: string; description?: string; is_public?: boolean }) =>
-    patch<PlaylistDetail>(`/api/v1/playlists/${id}`, input),
+    patch<Playlist>(`/api/v1/playlists/${id}`, input),
   remove: (id: string) => del<void>(`/api/v1/playlists/${id}`),
   tracks: (id: string) => get<PlaylistTracks>(`/api/v1/playlists/${id}/tracks`),
   addTracks: (id: string, trackIds: string[]) =>
@@ -226,7 +226,10 @@ export const playlists = {
       etag,
       trackIds
     }),
-  fetch: (id: string) => post<{ jobs: string[]; status: string }>(`/api/v1/playlists/${id}/fetch`),
+  fetch: (id: string) =>
+    post<{ jobs: string[]; status: string; syncing: boolean; missing: number }>(
+      `/api/v1/playlists/${id}/fetch`
+    ),
   recheckLossless: (id: string) =>
     post<{ jobs: string[]; status: string }>(`/api/v1/playlists/${id}/recheck-lossless`),
   syncIssues: (id: string) => get<ListResponse<unknown>>(`/api/v1/playlists/${id}/sync-issues`),

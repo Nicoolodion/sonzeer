@@ -603,11 +603,21 @@ pub async fn reorder(
     Ok(Json(serde_json::json!({"ok": true, "etag": etag})))
 }
 
+#[derive(Debug, Serialize)]
+pub struct FetchPlaylistResult {
+    pub jobs: Vec<Uuid>,
+    pub status: &'static str,
+    /// A Spotify pull was queued because the playlist is linked and syncing.
+    pub syncing: bool,
+    /// Tracks in the local playlist that still have no ready audio.
+    pub missing: usize,
+}
+
 pub async fn fetch_playlist(
     State(state): State<AppState>,
     user: AuthUser,
     Path(playlist_id): Path<Uuid>,
-) -> ApiResult<Json<JobAccepted>> {
+) -> ApiResult<Json<FetchPlaylistResult>> {
     let playlist = load_playlist(&state, playlist_id).await?;
     require_owner(&playlist, &user)?;
     let missing: Vec<Uuid> = sqlx::query_scalar(
@@ -624,7 +634,41 @@ pub async fn fetch_playlist(
     .bind(playlist_id)
     .fetch_all(&state.db)
     .await?;
+    let missing_count = missing.len();
     let mut job_ids = Vec::new();
+
+    // A Spotify-linked playlist can have new songs that are not local yet.
+    // Pull those before (or alongside) fetching missing audio so the button
+    // always checks the source of truth instead of only the local copy.
+    let syncing = playlist.spotify_playlist_id.is_some() && playlist.sync_enabled;
+    if syncing {
+        let existing: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM jobs
+             WHERE kind = $2 AND status IN ('queued', 'running')
+               AND payload->>'playlist_id' = $1
+             ORDER BY created_at LIMIT 1",
+        )
+        .bind(playlist_id.to_string())
+        .bind(JobKind::SyncSpotifyPlaylist.as_str())
+        .fetch_optional(&state.db)
+        .await?;
+        let job_id = match existing {
+            Some(id) => id,
+            None => {
+                queue::enqueue(
+                    &state.db,
+                    JobKind::SyncSpotifyPlaylist,
+                    Some(user.id),
+                    serde_json::json!({"playlist_id": playlist_id}),
+                    None,
+                )
+                .await?
+                .id
+            }
+        };
+        job_ids.push(job_id);
+    }
+
     for track_id in missing {
         if let Some(job) =
             queue::enqueue_fetch_audio_once(&state.db, Some(user.id), track_id).await?
@@ -632,9 +676,11 @@ pub async fn fetch_playlist(
             job_ids.push(job);
         }
     }
-    Ok(Json(JobAccepted {
+    Ok(Json(FetchPlaylistResult {
         jobs: job_ids,
         status: "queued",
+        syncing,
+        missing: missing_count,
     }))
 }
 

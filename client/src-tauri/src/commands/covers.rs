@@ -1,5 +1,7 @@
 //! Authenticated cover fetching, caching and palette extraction.
 
+use std::time::Duration;
+
 use serde::Deserialize;
 use sonzeer_core::covers::CoverInfo;
 use sonzeer_core::error::ApiError;
@@ -17,6 +19,16 @@ const ALLOWED_COVER_HOSTS: &[&str] = &[
     "images.spotify.com",
 ];
 
+/// Artwork is stable, but a playlist tile follows its first track, so it is
+/// refreshed sooner than a track/album cover.
+fn cover_ttl(kind: &str) -> Duration {
+    match kind {
+        "playlist" => Duration::from_secs(3600),
+        "remote" => Duration::from_secs(7 * 24 * 3600),
+        _ => Duration::from_secs(30 * 24 * 3600),
+    }
+}
+
 /// `kind` is `track`, `album`, `artist`, `playlist` or `remote`.
 #[tauri::command]
 pub async fn cover_cache(
@@ -31,6 +43,16 @@ pub async fn cover_cache(
         1024 => 1024,
         _ => 512,
     };
+    let key = match kind.as_str() {
+        "remote" => format!("remote:{}:{size}", url.as_deref().unwrap_or_default()),
+        "track" | "album" | "artist" | "playlist" => {
+            format!("{kind}:{}:{size}", id.as_deref().unwrap_or_default())
+        }
+        other => return Err(ApiError::validation(format!("unknown cover kind: {other}"))),
+    };
+    if let Some(info) = state.covers.lookup(&key, cover_ttl(&kind)) {
+        return Ok(info);
+    }
     let session = state.require_session().await?;
     let bytes = match kind.as_str() {
         "remote" => {
@@ -52,10 +74,14 @@ pub async fn cover_cache(
         }
         other => return Err(ApiError::validation(format!("unknown cover kind: {other}"))),
     };
-    state
+    let info = state
         .covers
         .store(&bytes, size)
-        .map_err(|e| ApiError::new(0, "cover_error", "Cover cache", e.to_string()))
+        .map_err(|e| ApiError::new(0, "cover_error", "Cover cache", e.to_string()))?;
+    if let Err(e) = state.covers.remember(&key, &info) {
+        tracing::warn!(error = %e, "cannot record cover cache key");
+    }
+    Ok(info)
 }
 
 async fn playlist_cover(
@@ -163,7 +189,9 @@ pub async fn cover_prefetch(
             _ => continue,
         };
         if let Ok(bytes) = session.client.get_bytes(&path).await {
-            if state.covers.store(&bytes, 128).is_ok() {
+            if let Ok(info) = state.covers.store(&bytes, 128) {
+                let key = format!("{}:{}:128", item.kind, item.id);
+                let _ = state.covers.remember(&key, &info);
                 stored += 1;
             }
         }

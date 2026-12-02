@@ -304,7 +304,7 @@ impl Config {
                 "SONZEER_SPOTIFY_SUCCESS_REDIRECT",
                 "sonzeer://spotify/connected",
             ),
-            spotify_sync_interval_hours: parse_num("SONZEER_SPOTIFY_SYNC_INTERVAL_HOURS", 6)?,
+            spotify_sync_interval_hours: parse_num("SONZEER_SPOTIFY_SYNC_INTERVAL_HOURS", 1)?,
 
             cors_allowed_origins,
             metrics_enabled: parse_bool("SONZEER_METRICS_ENABLED", false),

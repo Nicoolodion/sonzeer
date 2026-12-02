@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use blake3::Hasher;
 use image::{imageops::FilterType, DynamicImage, RgbaImage};
@@ -29,6 +30,14 @@ pub struct CoverInfo {
     pub accent_muted: String,
     pub surface_tint: String,
     pub is_dark: bool,
+}
+
+/// Maps a logical cover (`track:<id>:512`, `remote:<url>:128`, ...) to the
+/// content-addressed file, with the time it was stored so it can expire.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CoverIndexEntry {
+    info: CoverInfo,
+    cached_at: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -143,6 +152,57 @@ impl CoverCache {
             surface_tint: palette.surface_tint,
             is_dark: palette.is_dark,
         })
+    }
+
+    fn index_path(&self, key: &str) -> PathBuf {
+        self.dir
+            .join("index")
+            .join(format!("{}.json", Self::hash(key.as_bytes())))
+    }
+
+    /// Return a previously stored cover for `key` when it is still fresh and
+    /// its file still exists. This avoids re-downloading artwork on every
+    /// mount; the `ttl` lets playlist covers (which change when tracks are
+    /// added) refresh much sooner than track artwork.
+    pub fn lookup(&self, key: &str, ttl: Duration) -> Option<CoverInfo> {
+        let text = std::fs::read_to_string(self.index_path(key)).ok()?;
+        let entry: CoverIndexEntry = serde_json::from_str(&text).ok()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        if now.saturating_sub(entry.cached_at) > ttl.as_secs() {
+            return None;
+        }
+        let path = Path::new(&entry.info.path);
+        if !path.exists() {
+            return None;
+        }
+        // Touch on every hit so size-based eviction drops cold covers first.
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+        {
+            let _ = file.set_modified(SystemTime::now());
+        }
+        Some(entry.info)
+    }
+
+    /// Record the logical key for a cover returned by [`store`].
+    pub fn remember(&self, key: &str, info: &CoverInfo) -> Result<(), CoverError> {
+        let index_dir = self.dir.join("index");
+        std::fs::create_dir_all(&index_dir)
+            .map_err(|e| CoverError::Io(format!("create cover index: {e}")))?;
+        let cached_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| CoverError::Io(format!("cover cache clock: {e}")))?
+            .as_secs();
+        let entry = CoverIndexEntry {
+            info: info.clone(),
+            cached_at,
+        };
+        let json = serde_json::to_vec(&entry)
+            .map_err(|e| CoverError::Io(format!("serialize cover index: {e}")))?;
+        std::fs::write(self.index_path(key), json)
+            .map_err(|e| CoverError::Io(format!("write cover index: {e}")))
     }
 
     pub fn clear(&self) -> Result<(), CoverError> {
@@ -430,5 +490,32 @@ mod tests {
         // Storing the same source twice dedupes to the same file.
         let again = cache.existing(&raw, 64).unwrap();
         assert_eq!(again.hash, info.hash);
+    }
+
+    #[test]
+    fn keyed_lookup_returns_cached_cover_and_expires() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = image::RgbaImage::from_pixel(120, 120, image::Rgba([40, 90, 160, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let raw = png.into_inner();
+        let cache = CoverCache::new(dir.path(), 10 * 1024 * 1024);
+        let info = cache.store(&raw, 128).unwrap();
+        cache.remember("track:t1:128", &info).unwrap();
+
+        let cached = cache
+            .lookup("track:t1:128", Duration::from_secs(3600))
+            .unwrap();
+        assert_eq!(cached.hash, info.hash);
+
+        // Age the entry past its TTL.
+        let index = cache.index_path("track:t1:128");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
+        value["cached_at"] = serde_json::json!(0);
+        std::fs::write(&index, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(cache
+            .lookup("track:t1:128", Duration::from_secs(3600))
+            .is_none());
     }
 }
