@@ -38,14 +38,43 @@ pub async fn open_external(url: String) -> Result<(), ApiError> {
 fn try_open(url: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
+        let kde = std::env::var("XDG_CURRENT_DESKTOP")
+            .map(|value| value.to_ascii_lowercase().contains("kde"))
+            .unwrap_or(false)
+            || std::env::var_os("KDE_FULL_SESSION").is_some();
+        let flatpak = std::path::Path::new("/.flatpak-info").exists();
         let mut candidates: Vec<Vec<String>> = Vec::new();
+        if kde {
+            for program in ["kde-open6", "kde-open5", "kde-open"] {
+                candidates.push(vec![program.into(), "--".into(), url.into()]);
+            }
+            if flatpak {
+                for program in ["kde-open6", "kde-open5", "kde-open"] {
+                    candidates.push(vec![
+                        "flatpak-spawn".into(),
+                        "--host".into(),
+                        program.into(),
+                        "--".into(),
+                        url.into(),
+                    ]);
+                }
+            }
+        }
         if let Ok(browser) = std::env::var("BROWSER") {
             for entry in browser.split(':').filter(|entry| !entry.trim().is_empty()) {
                 let mut parts = entry.split_whitespace();
                 if let Some(program) = parts.next() {
                     let mut command = vec![program.to_string()];
                     command.extend(parts.map(str::to_string));
-                    command.push(url.to_string());
+                    if command.iter().any(|part| part == "%s") {
+                        for part in &mut command {
+                            if part == "%s" {
+                                *part = url.to_string();
+                            }
+                        }
+                    } else {
+                        command.push(url.to_string());
+                    }
                     candidates.push(command);
                 }
             }
@@ -54,10 +83,8 @@ fn try_open(url: &str) -> Result<(), String> {
             vec!["xdg-open".into(), url.into()],
             vec!["gio".into(), "open".into(), url.into()],
             vec!["sensible-browser".into(), url.into()],
-            vec!["firefox".into(), "--new-tab".into(), url.into()],
-            vec!["chromium".into(), "--new-tab".into(), url.into()],
-            vec!["google-chrome".into(), "--new-tab".into(), url.into()],
-            vec!["brave-browser".into(), "--new-tab".into(), url.into()],
+            vec!["x-www-browser".into(), url.into()],
+            vec!["www-browser".into(), url.into()],
         ]);
         return run_first(candidates);
     }

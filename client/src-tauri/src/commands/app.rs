@@ -61,13 +61,18 @@ pub async fn app_diagnostics(state: State<'_, AppState>) -> Result<Diagnostics, 
         })
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
+    let server_version = match session.as_ref() {
+        Some(current) => match crate::commands::auth::probe_server(&current.client).await {
+            Some((_, version)) => Some(version),
+            None => current.profile.server_version.clone(),
+        },
+        None => None,
+    };
     Ok(Diagnostics {
         info: info(&state),
         profile_id: session.as_ref().map(|s| s.profile.id.clone()),
         server_url: session.as_ref().map(|s| s.profile.base_url.clone()),
-        server_version: session
-            .as_ref()
-            .and_then(|s| s.profile.server_version.clone()),
+        server_version,
         role: session.as_ref().map(|s| s.profile.role.clone()),
         covers_bytes: state.covers.size_bytes(),
         covers_limit_bytes: state.covers.max_bytes(),

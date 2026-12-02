@@ -25,10 +25,11 @@ use preload::{PreloadCache, Preloaded};
 use resample::ChannelResampler;
 use source::HttpRangeSource;
 
-/// Smaller chunks make the first audible sample arrive sooner; the window is
-/// still large enough to keep the decoder ahead.
-const STREAM_CHUNK_SIZE: u64 = 256 * 1024;
-const STREAM_WINDOW_CHUNKS: usize = 32;
+/// Smaller chunks make seeks cheap: Symphonia's FLAC seek binary-searches byte
+/// offsets, so each probe should fetch only a little. The window is still large
+/// enough to keep sequential playback ahead.
+const STREAM_CHUNK_SIZE: u64 = 64 * 1024;
+const STREAM_WINDOW_CHUNKS: usize = 64;
 /// Prefix fetched for the next queue item while the current one plays.
 pub const PRELOAD_BYTES: u64 = 1024 * 1024;
 

@@ -19,11 +19,11 @@ export interface SpotifyLink {
 export async function startSpotifyLink(): Promise<SpotifyLink> {
   const authorize = await spotify.authorize();
   try {
-    await openUrl(authorize.authorize_url);
+    await spotify.openExternal(authorize.authorize_url);
     return { ...authorize, opened: true };
   } catch {
     try {
-      await spotify.openExternal(authorize.authorize_url);
+      await openUrl(authorize.authorize_url);
       return { ...authorize, opened: true };
     } catch {
       await navigator.clipboard.writeText(authorize.authorize_url).catch(() => {});

@@ -76,6 +76,29 @@ async fn make_client(
     (Arc::new(client), auth)
 }
 
+pub(crate) async fn probe_server(client: &ApiClient) -> Option<(String, String)> {
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        client.request("GET", "/api/v1/info", None, None),
+    )
+    .await;
+    match response {
+        Ok(Ok(response)) => {
+            let name = response.body.get("name")?.as_str()?.to_string();
+            let version = response.body.get("version")?.as_str()?.to_string();
+            Some((name, version))
+        }
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "cannot refresh server name and version");
+            None
+        }
+        Err(_) => {
+            tracing::debug!("server name and version probe timed out");
+            None
+        }
+    }
+}
+
 /// Reuse the instance password saved with an existing profile pointing at the
 /// same server. After a restart the login form cannot know it, but the keyring
 /// can, and the server requires it on login/register.
@@ -310,6 +333,12 @@ pub async fn restore_active(app: &AppHandle, state: &AppState) -> SessionView {
         make_client(state, &profile.base_url, &profile.id, instance_password).await;
     match auth.bootstrap().await {
         Ok(user) => {
+            let server = probe_server(&client).await;
+            let mut profile = profile;
+            if let Some((name, version)) = &server {
+                profile.server_name = name.clone();
+                profile.server_version = Some(version.clone());
+            }
             let updated = {
                 let mut store = state.profiles.lock().await;
                 store.find(&profile.id).cloned().map(|existing| {
@@ -317,6 +346,10 @@ pub async fn restore_active(app: &AppHandle, state: &AppState) -> SessionView {
                     updated.user = Some(profile_user(&user));
                     updated.role = user.role.clone();
                     updated.last_used_at = Some(Utc::now());
+                    if let Some((name, version)) = &server {
+                        updated.server_name = name.clone();
+                        updated.server_version = Some(version.clone());
+                    }
                     let _ = store.upsert(updated.clone());
                     let _ = store.set_active(&profile.id);
                     updated
@@ -349,7 +382,29 @@ pub async fn auth_status(
 ) -> Result<SessionView, ApiError> {
     if let Some(session) = state.session().await {
         if let Some(user) = session.auth.user().await {
-            return Ok(view(Some(session.profile.clone()), Some(user), None));
+            let profile = match probe_server(&session.client).await {
+                Some((name, version))
+                    if session.profile.server_name != name
+                        || session.profile.server_version.as_deref() != Some(version.as_str()) =>
+                {
+                    let mut profile = session.profile.clone();
+                    profile.server_name = name;
+                    profile.server_version = Some(version);
+                    {
+                        let mut store = state.profiles.lock().await;
+                        let _ = store.upsert(profile.clone());
+                    }
+                    let refreshed = Arc::new(Session {
+                        profile: profile.clone(),
+                        client: session.client.clone(),
+                        auth: session.auth.clone(),
+                    });
+                    state.set_session(Some(refreshed)).await;
+                    profile
+                }
+                _ => session.profile.clone(),
+            };
+            return Ok(view(Some(profile), Some(user), None));
         }
     }
     Ok(restore_active(&app, &state).await)

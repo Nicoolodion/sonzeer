@@ -6,7 +6,7 @@ use axum::response::Redirect;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use base64::Engine;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -18,6 +18,15 @@ use crate::jobs::kinds::JobKind;
 use crate::jobs::queue;
 use crate::spotify::{client, SCOPES};
 use crate::state::AppState;
+
+const STATE_TTL_MINUTES: i64 = 15;
+
+fn state_prefix(hash: &[u8]) -> String {
+    hash.iter()
+        .take(4)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 fn require_spotify(state: &AppState) -> ApiResult<()> {
     if state.cfg.spotify_enabled() {
@@ -76,9 +85,15 @@ pub async fn connect(State(state): State<AppState>, user: AuthUser) -> ApiResult
     .bind(user.id)
     .bind(&state_hash)
     .bind(verifier_enc)
-    .bind(Utc::now() + Duration::minutes(10))
+    .bind(Utc::now() + Duration::minutes(STATE_TTL_MINUTES))
     .execute(&state.db)
     .await?;
+    tracing::info!(
+        user_id = %user.id,
+        state = %state_prefix(&state_hash),
+        expires_in_minutes = STATE_TTL_MINUTES,
+        "Spotify OAuth state created"
+    );
 
     let url = format!(
         "https://accounts.spotify.com/authorize?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge_method=S256&code_challenge={}",
@@ -88,7 +103,9 @@ pub async fn connect(State(state): State<AppState>, user: AuthUser) -> ApiResult
         urlencoding::encode(&oauth_state),
         urlencoding::encode(&challenge),
     );
-    Ok(Json(json!({"authorize_url": url, "expires_in": 600})))
+    Ok(Json(
+        json!({"authorize_url": url, "expires_in": STATE_TTL_MINUTES * 60}),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +129,7 @@ pub async fn callback(
     let (Some(code), Some(oauth_state)) = (query.code, query.state) else {
         return Err(AppError::validation("code and state are required"));
     };
+    let oauth_state = oauth_state.trim();
     let state_hash = sha256(oauth_state.as_bytes());
 
     #[derive(sqlx::FromRow)]
@@ -119,25 +137,66 @@ pub async fn callback(
         id: Uuid,
         user_id: Uuid,
         pkce_verifier_encrypted: Vec<u8>,
+        used_at: Option<DateTime<Utc>>,
+        expires_at: DateTime<Utc>,
     }
-    let mut tx = state.db.begin().await?;
     let row = sqlx::query_as::<_, StateRow>(
-        "SELECT id, user_id, pkce_verifier_encrypted FROM oauth_states
-         WHERE state_hash = $1 AND provider = 'spotify'
-           AND used_at IS NULL AND expires_at > now()
-         FOR UPDATE",
+        "SELECT id, user_id, pkce_verifier_encrypted, used_at, expires_at
+         FROM oauth_states
+         WHERE state_hash = $1 AND provider = 'spotify'",
     )
     .bind(&state_hash)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| {
-        AppError::bad_request("invalid_credentials", "OAuth state is invalid or expired")
-    })?;
-    sqlx::query("UPDATE oauth_states SET used_at = now() WHERE id = $1")
-        .bind(row.id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
+    .fetch_optional(&state.db)
+    .await?;
+
+    let row = match row {
+        Some(row) if row.used_at.is_some() => {
+            let linked = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM spotify_accounts WHERE user_id = $1)",
+            )
+            .bind(row.user_id)
+            .fetch_one(&state.db)
+            .await?;
+            if linked {
+                return Ok(Redirect::to(&format!(
+                    "{}?status=connected",
+                    state.cfg.spotify_success_redirect
+                )));
+            }
+            tracing::warn!(
+                user_id = %row.user_id,
+                state = %state_prefix(&state_hash),
+                "Spotify OAuth callback replayed an already-used state"
+            );
+            return Err(AppError::bad_request(
+                "invalid_credentials",
+                "This Spotify link was already used. Start linking again from Settings.",
+            ));
+        }
+        Some(row) if row.expires_at <= Utc::now() => {
+            tracing::warn!(
+                user_id = %row.user_id,
+                state = %state_prefix(&state_hash),
+                "Spotify OAuth callback used an expired state"
+            );
+            return Err(AppError::bad_request(
+                "invalid_credentials",
+                "The Spotify link expired. Start linking again from Settings.",
+            ));
+        }
+        Some(row) => row,
+        None => {
+            tracing::warn!(
+                state = %state_prefix(&state_hash),
+                state_len = oauth_state.len(),
+                "Spotify OAuth callback received an unknown state"
+            );
+            return Err(AppError::bad_request(
+                "invalid_credentials",
+                "OAuth state is invalid or expired. Start linking again from Settings.",
+            ));
+        }
+    };
 
     let verifier = crate::spotify::decrypt(&state.cfg, &row.pkce_verifier_encrypted)
         .map_err(|e| AppError::internal(format!("cannot decrypt PKCE verifier: {e}")))?;
@@ -160,6 +219,26 @@ pub async fn callback(
     let status = resp.status();
     let token_value: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
+        let recently_linked = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM spotify_accounts
+                            WHERE user_id = $1 AND updated_at > now() - interval '2 minutes')",
+        )
+        .bind(row.user_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(false);
+        if recently_linked {
+            let _ = sqlx::query(
+                "UPDATE oauth_states SET used_at = now() WHERE id = $1 AND used_at IS NULL",
+            )
+            .bind(row.id)
+            .execute(&state.db)
+            .await;
+            return Ok(Redirect::to(&format!(
+                "{}?status=connected",
+                state.cfg.spotify_success_redirect
+            )));
+        }
         return Err(AppError::new(
             axum::http::StatusCode::BAD_GATEWAY,
             "spotify_sync_failed",
@@ -255,6 +334,18 @@ pub async fn callback(
         json!({"display_name": display_name}),
     )
     .await;
+
+    let consumed =
+        sqlx::query("UPDATE oauth_states SET used_at = now() WHERE id = $1 AND used_at IS NULL")
+            .bind(row.id)
+            .execute(&state.db)
+            .await?;
+    if consumed.rows_affected() == 0 {
+        tracing::warn!(
+            user_id = %row.user_id,
+            "Spotify OAuth state was consumed concurrently"
+        );
+    }
 
     Ok(Redirect::to(&format!(
         "{}?status=connected",

@@ -19,6 +19,7 @@ use crate::error::ApiError;
 use crate::range::{ChunkWindow, ContentRange};
 
 const READ_CHUNK: usize = 64 * 1024;
+const SEQUENTIAL_AHEAD: u64 = 16;
 
 struct SourceState {
     window: ChunkWindow,
@@ -30,6 +31,9 @@ struct Shared {
     state: Mutex<SourceState>,
     cv: Condvar,
     wanted: AtomicU64,
+    wanted_len: AtomicU64,
+    prefetch_ahead: AtomicU64,
+    seek_epoch: AtomicU64,
     stop: AtomicBool,
     total_hint: AtomicU64,
 }
@@ -37,6 +41,7 @@ struct Shared {
 pub struct HttpRangeSource {
     shared: Arc<Shared>,
     position: u64,
+    next_position: u64,
     /// Kept so the thread is joined when the source is dropped; the thread
     /// exits on `stop`.
     thread: Option<std::thread::JoinHandle<()>>,
@@ -82,6 +87,9 @@ impl HttpRangeSource {
             }),
             cv: Condvar::new(),
             wanted: AtomicU64::new(0),
+            wanted_len: AtomicU64::new(READ_CHUNK as u64),
+            prefetch_ahead: AtomicU64::new(SEQUENTIAL_AHEAD),
+            seek_epoch: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             total_hint: AtomicU64::new(total_hint),
         });
@@ -107,6 +115,7 @@ impl HttpRangeSource {
         Self {
             shared,
             position: 0,
+            next_position: 0,
             thread,
         }
     }
@@ -151,6 +160,11 @@ impl Read for HttpRangeSource {
             return Ok(0);
         }
         let deadline = Instant::now() + Duration::from_secs(60);
+        let sequential = self.position == self.next_position;
+        let ahead = if sequential { SEQUENTIAL_AHEAD } else { 0 };
+        if !sequential {
+            self.shared.seek_epoch.fetch_add(1, Ordering::Relaxed);
+        }
         loop {
             {
                 let mut state = self.shared.state.lock().unwrap();
@@ -170,12 +184,20 @@ impl Read for HttpRangeSource {
                     let taken = bytes.len();
                     buf[..taken].copy_from_slice(&bytes);
                     self.position += taken as u64;
+                    self.next_position = self.position;
                     // Keep the fetcher ahead of the decoder, not only after a
                     // miss; otherwise a full preloaded window would idle.
                     self.shared.wanted.store(self.position, Ordering::Relaxed);
+                    self.shared.wanted_len.store(
+                        if ahead > 0 { READ_CHUNK as u64 } else { 0 },
+                        Ordering::Relaxed,
+                    );
+                    self.shared.prefetch_ahead.store(ahead, Ordering::Relaxed);
                     return Ok(taken);
                 }
                 self.shared.wanted.store(self.position, Ordering::Relaxed);
+                self.shared.wanted_len.store(want as u64, Ordering::Relaxed);
+                self.shared.prefetch_ahead.store(ahead, Ordering::Relaxed);
                 let (state, _) = self
                     .shared
                     .cv
@@ -211,7 +233,11 @@ impl Seek for HttpRangeSource {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "negative seek"));
         }
         self.position = target as u64;
+        self.next_position = u64::MAX;
         self.shared.wanted.store(self.position, Ordering::Relaxed);
+        self.shared.wanted_len.store(0, Ordering::Relaxed);
+        self.shared.prefetch_ahead.store(0, Ordering::Relaxed);
+        self.shared.seek_epoch.fetch_add(1, Ordering::Relaxed);
         Ok(self.position)
     }
 }
@@ -234,12 +260,19 @@ async fn fetch_loop(
 ) {
     while !shared.stop.load(Ordering::SeqCst) {
         let wanted = shared.wanted.load(Ordering::Relaxed);
+        let wanted_len = shared.wanted_len.load(Ordering::Relaxed);
+        if wanted_len == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            continue;
+        }
+        let ahead = shared.prefetch_ahead.load(Ordering::Relaxed);
+        let epoch = shared.seek_epoch.load(Ordering::Relaxed);
         let plan = {
             let state = shared.state.lock().unwrap();
             if state.stopped {
                 return;
             }
-            state.window.prefetch(wanted, READ_CHUNK as u64, 4)
+            state.window.prefetch(wanted, wanted_len, ahead)
         };
         if plan.is_empty() {
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -248,6 +281,14 @@ async fn fetch_loop(
         for index in plan {
             if shared.stop.load(Ordering::SeqCst) {
                 return;
+            }
+            if shared.seek_epoch.load(Ordering::Relaxed) != epoch {
+                break;
+            }
+            if shared.wanted_len.load(Ordering::Relaxed) == 0
+                && shared.wanted.load(Ordering::Relaxed) != wanted
+            {
+                break;
             }
             let (start, end) = {
                 let state = shared.state.lock().unwrap();

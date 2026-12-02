@@ -1,6 +1,6 @@
 {
   "name": "sonzeer-client",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Sonzeer desktop and Android client (Tauri 2 + Svelte 5)",
