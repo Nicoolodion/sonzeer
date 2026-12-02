@@ -30,6 +30,7 @@
   import { startSpotifyLink, watchSpotifyLink } from '$lib/spotify';
   import { savePreferences } from '$lib/app';
   import Cover from '$lib/components/music/Cover.svelte';
+  import TrackContextMenu from '$lib/components/music/TrackContextMenu.svelte';
   import TrackPickerPopover from '$lib/components/music/TrackPickerPopover.svelte';
   import Spinner from '$lib/components/primitives/Spinner.svelte';
 
@@ -62,6 +63,7 @@
   let etag = $state('');
   type AnchorRect = { left: number; right: number; top: number; bottom: number };
   let addAnchor = $state<AnchorRect | null>(null);
+  let trackMenu = $state<{ track: PlaylistTrack; x: number; y: number } | null>(null);
   let reordering = $state(false);
   let spotifyFallbackLink = $state<string | null>(null);
   let cancelSpotifyWatch: (() => void) | null = null;
@@ -138,6 +140,16 @@
     } catch (error) {
       toast.error(errorMessage(error));
     }
+  }
+
+  function openTrackMenu(event: MouseEvent, track: PlaylistTrack) {
+    event.preventDefault();
+    trackMenu = { track, x: event.clientX, y: event.clientY };
+  }
+
+  function onContextRemoved(trackId: string) {
+    items = items.filter((track) => track.id !== trackId);
+    void queryClient.invalidateQueries({ queryKey: qk.playlist(profileId, playlistId) });
   }
 
   async function removePlaylist() {
@@ -299,7 +311,10 @@
     {:else}
       <ol class="tracks">
         {#each items as track, index (track.id)}
-          <li class:removed={track.removed_on_spotify_at}>
+          <li
+            class:removed={track.removed_on_spotify_at}
+            oncontextmenu={(event) => openTrackMenu(event, track)}
+          >
             <button class="index" onclick={() => playAll(index)} aria-label={`Play ${track.title}`}>
               <span class="num">{index + 1}</span>
               <Play size={14} class="hover" />
@@ -341,6 +356,17 @@
       </ol>
     {/if}
   </div>
+{/if}
+
+{#if trackMenu}
+  <TrackContextMenu
+    track={trackMenu.track}
+    x={trackMenu.x}
+    y={trackMenu.y}
+    {playlistId}
+    onclose={() => (trackMenu = null)}
+    onremoved={onContextRemoved}
+  />
 {/if}
 
 {#if addAnchor}

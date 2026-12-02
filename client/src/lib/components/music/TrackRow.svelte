@@ -13,6 +13,7 @@
   import { profile } from '$lib/stores/profile.svelte';
   import Cover from './Cover.svelte';
   import PlaylistPicker from './PlaylistPicker.svelte';
+  import TrackContextMenu from './TrackContextMenu.svelte';
 
   let {
     track,
@@ -50,6 +51,7 @@
   let menuStyle = $state('');
   type AnchorRect = { left: number; right: number; top: number; bottom: number };
   let pickerAnchor = $state<AnchorRect | null>(null);
+  let contextMenu = $state<{ x: number; y: number } | null>(null);
 
   const isCurrent = $derived(player.item?.track_id === track.id);
   const isPlaying = $derived(isCurrent && player.playing);
@@ -74,6 +76,12 @@
   function onRowDoubleClick(event: MouseEvent) {
     if ((event.target as HTMLElement).closest('button')) return;
     void playTracks(tracks, index).catch((error) => toast.error(errorMessage(error)));
+  }
+
+  function openContextMenu(event: MouseEvent) {
+    event.preventDefault();
+    menuOpen = false;
+    contextMenu = { x: event.clientX, y: event.clientY };
   }
 
   async function togglePlay() {
@@ -131,6 +139,7 @@
   role="group"
   aria-label={`${track.title} by ${track.artist ?? 'unknown'}`}
   ondblclick={onRowDoubleClick}
+  oncontextmenu={openContextMenu}
 >
   <button
     class="index"
@@ -212,6 +221,15 @@
     trackIds={[track.id]}
     subtitle={`${track.title}${track.artist ? ` · ${track.artist}` : ''}`}
     onclose={() => (pickerAnchor = null)}
+  />
+{/if}
+
+{#if contextMenu}
+  <TrackContextMenu
+    {track}
+    x={contextMenu.x}
+    y={contextMenu.y}
+    onclose={() => (contextMenu = null)}
   />
 {/if}
 

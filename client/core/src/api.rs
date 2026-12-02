@@ -62,6 +62,20 @@ pub fn build_http_client() -> Result<reqwest::Client, ApiError> {
         .map_err(|e| ApiError::network(format!("cannot build HTTP client: {e}")))
 }
 
+/// Client used by the audio engine. It has no total request timeout (a range
+/// request can legitimately take a while on a slow link) but drops idle pooled
+/// connections quickly so a socket closed by a reverse proxy is never reused
+/// and left to hang until the connect timeout.
+pub fn build_streaming_http_client() -> Result<reqwest::Client, ApiError> {
+    reqwest::Client::builder()
+        .user_agent(format!("Sonzeer-Client/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .pool_idle_timeout(Duration::from_secs(20))
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()
+        .map_err(|e| ApiError::network(format!("cannot build streaming HTTP client: {e}")))
+}
+
 fn join(base_url: &str, path: &str) -> Result<Url, ApiError> {
     let base = base_url.trim_end_matches('/');
     let full = if path.starts_with('/') {

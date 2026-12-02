@@ -98,6 +98,14 @@ export function invalidateForJob(client: QueryClient, profileId: string, event: 
   if (event.kind === 'fetch_audio' || event.kind === 'promote_preview') {
     void client.invalidateQueries({ queryKey: ['library', profileId] });
     void client.invalidateQueries({ queryKey: ['favorites', profileId] });
+    // A track may belong to several playlists and the fetch job does not carry
+    // every playlist id. Refresh all open playlist lists when a track becomes
+    // ready so their availability/quality updates without reopening the view.
+    if (event.state === 'succeeded' || event.state === 'failed') {
+      void client.invalidateQueries({ queryKey: ['playlist-tracks', profileId] });
+      void client.invalidateQueries({ queryKey: ['playlist', profileId] });
+      void client.invalidateQueries({ queryKey: ['playlists', profileId] });
+    }
   }
   if (event.kind === 'fetch_preview') {
     void client.invalidateQueries({ queryKey: ['previews', profileId] });

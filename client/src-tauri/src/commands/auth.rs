@@ -181,7 +181,10 @@ async fn install_session(
     state.set_session(Some(session.clone())).await;
 
     let prefs = state.prefs.lock().await.clone();
-    if let Err(error) = state.player.attach_session(app, &client, &prefs) {
+    if let Err(error) = state
+        .player
+        .attach_session(app, &client, &state.streaming, &prefs)
+    {
         tracing::warn!(%error, "cannot attach audio player");
     }
     sse::start(app.clone(), state, session).await;
@@ -363,7 +366,11 @@ pub async fn restore_active(app: &AppHandle, state: &AppState) -> SessionView {
                 });
                 state.set_session(Some(session.clone())).await;
                 let prefs = state.prefs.lock().await.clone();
-                if let Err(error) = state.player.attach_session(app, &client, &prefs) {
+                if let Err(error) =
+                    state
+                        .player
+                        .attach_session(app, &client, &state.streaming, &prefs)
+                {
                     tracing::warn!(%error, "cannot attach audio player");
                 }
                 sse::start(app.clone(), state, session).await;

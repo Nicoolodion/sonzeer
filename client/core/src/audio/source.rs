@@ -19,7 +19,7 @@ use crate::error::ApiError;
 use crate::range::{ChunkWindow, ContentRange};
 
 const READ_CHUNK: usize = 64 * 1024;
-const SEQUENTIAL_AHEAD: u64 = 16;
+const SEQUENTIAL_AHEAD: u64 = 64;
 
 struct SourceState {
     window: ChunkWindow,
@@ -387,6 +387,10 @@ async fn fetch_range_once(
         .get(url)
         .bearer_auth(access)
         .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+        // A 64 KiB range normally completes in well under a second. Time out
+        // promptly and let the fetch loop retry rather than freezing playback
+        // on a dead pooled connection.
+        .timeout(Duration::from_secs(12))
         .send()
         .await
         .map_err(|e| ApiError::network(format!("range request failed: {e}")))?;

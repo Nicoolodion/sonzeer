@@ -84,6 +84,7 @@ impl PlayerManager {
         self: &Arc<Self>,
         app: &AppHandle,
         client: &ApiClient,
+        streaming: &reqwest::Client,
         prefs: &Preferences,
     ) -> Result<(), ApiError> {
         self.detach();
@@ -124,7 +125,7 @@ impl PlayerManager {
                 .current()
                 .and_then(|item| (item.duration_ms > 0).then_some(item.duration_ms));
             let controller = EngineController::spawn(
-                client.http().clone(),
+                streaming.clone(),
                 client.auth().clone(),
                 self.media.clone(),
             );

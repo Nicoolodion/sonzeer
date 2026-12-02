@@ -34,7 +34,7 @@ pub async fn playlist_reorder(
     let response = session
         .client
         .request_with_headers(
-            "POST",
+            "PUT",
             &format!("/api/v1/playlists/{playlist_id}/tracks/order"),
             None,
             Some(&serde_json::json!({ "track_ids": track_ids })),

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sonzeer_core::api::{build_http_client, ApiClient};
+use sonzeer_core::api::{build_http_client, build_streaming_http_client, ApiClient};
 use sonzeer_core::auth::AuthManager;
 use sonzeer_core::covers::CoverCache;
 use sonzeer_core::error::ApiError;
@@ -25,6 +25,9 @@ pub struct Session {
 pub struct AppState {
     pub dirs: AppDirs,
     pub http: reqwest::Client,
+    /// Dedicated client for range streaming: no total timeout, short idle
+    /// pool lifetime so stale proxy connections are not reused.
+    pub streaming: reqwest::Client,
     pub secure: Arc<dyn SecretStore>,
     pub profiles: Mutex<ProfileStore>,
     pub prefs: Mutex<Preferences>,
@@ -38,6 +41,7 @@ impl AppState {
     pub fn new(app: &AppHandle) -> Result<Self, ApiError> {
         let dirs = AppDirs::resolve(app)?;
         let http = build_http_client()?;
+        let streaming = build_streaming_http_client()?;
         let profiles = ProfileStore::load(&dirs.config).map_err(|e| {
             ApiError::new(
                 0,
@@ -54,6 +58,7 @@ impl AppState {
         Ok(Self {
             dirs,
             http,
+            streaming,
             secure,
             profiles: Mutex::new(profiles),
             prefs: Mutex::new(prefs),
