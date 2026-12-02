@@ -6,15 +6,22 @@
 //! refresh token so the user does not have to sign in on every launch. Android
 //! falls back to an in-memory store until EncryptedSharedPreferences lands.
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use async_trait::async_trait;
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use sonzeer_core::profiles::MemorySecretStore;
-use sonzeer_core::profiles::{SecretStore, StoreError};
+use sonzeer_core::profiles::SecretStore;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use sonzeer_core::profiles::StoreError;
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub const SERVICE: &str = "app.sonzeer.client";
 
 pub fn build(config_dir: &Path) -> Arc<dyn SecretStore> {
@@ -40,11 +47,13 @@ pub fn build(config_dir: &Path) -> Arc<dyn SecretStore> {
 
 /// Minimal JSON secret store used only when the OS keyring is unavailable.
 /// The file is written atomically with mode 0600 on Unix.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub struct FileSecretStore {
     path: PathBuf,
     lock: std::sync::Mutex<()>,
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 impl FileSecretStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
@@ -73,6 +82,7 @@ impl FileSecretStore {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[async_trait]
 impl SecretStore for FileSecretStore {
     async fn get(&self, key: &str) -> Result<Option<String>, StoreError> {

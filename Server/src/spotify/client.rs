@@ -204,6 +204,13 @@ pub async fn request(
             continue;
         }
         let text = resp.text().await.unwrap_or_default();
+        if !last_status.is_success() {
+            tracing::warn!(
+                status = %last_status,
+                body = %text.chars().take(500).collect::<String>(),
+                "Spotify API request failed"
+            );
+        }
         let value = if text.trim().is_empty() {
             Value::Null
         } else {
@@ -212,16 +219,23 @@ pub async fn request(
         if last_status.is_success() {
             return Ok((last_status, value));
         }
+        let message = value
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str());
+        let detail = match (last_status.as_u16(), message) {
+            (403, Some(message)) => format!(
+                "Spotify refused the request: {message}. If the Spotify app is in Development Mode, add this Spotify account under Users and Access in the Spotify Developer Dashboard."
+            ),
+            (403, None) => "Spotify refused the request (HTTP 403). If the Spotify app is in Development Mode, add this Spotify account under Users and Access in the Spotify Developer Dashboard.".to_string(),
+            (_, Some(message)) => message.to_string(),
+            _ => format!("Spotify HTTP {last_status}"),
+        };
         return Err(AppError::new(
             axum::http::StatusCode::BAD_GATEWAY,
             "spotify_sync_failed",
             "Spotify request failed",
-            value
-                .get("error")
-                .and_then(|e| e.get("message"))
-                .and_then(|m| m.as_str())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("Spotify HTTP {last_status}")),
+            detail,
         ));
     }
     Err(AppError::new(
