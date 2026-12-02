@@ -204,13 +204,6 @@ pub async fn request(
             continue;
         }
         let text = resp.text().await.unwrap_or_default();
-        if !last_status.is_success() {
-            tracing::warn!(
-                status = %last_status,
-                body = %text.chars().take(500).collect::<String>(),
-                "Spotify API request failed"
-            );
-        }
         let value = if text.trim().is_empty() {
             Value::Null
         } else {

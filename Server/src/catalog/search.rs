@@ -46,8 +46,13 @@ impl TrackOrder {
     fn order_clause(self) -> &'static str {
         match self {
             Self::Relevance => {
-                "ORDER BY CASE WHEN $2::text IS NULL THEN 0 \
-                 ELSE similarity(t.normalized_title, $2) END DESC, t.created_at DESC"
+                "ORDER BY CASE WHEN $2::text IS NULL THEN 0 ELSE GREATEST( \
+                     similarity(t.normalized_title, $2), \
+                     similarity(COALESCE(ar.normalized_name, ''), $2), \
+                     word_similarity($2, COALESCE(t.normalized_title, '') || ' ' || \
+                         COALESCE(ar.normalized_name, '')), \
+                     word_similarity(COALESCE(t.normalized_title, ''), $2) \
+                 ) END DESC, t.created_at DESC"
             }
             Self::AddedAt => {
                 "ORDER BY ul.added_at DESC NULLS LAST, t.created_at DESC"
@@ -180,8 +185,15 @@ pub async fn list_tracks(
     let folded = q.map(fold).filter(|s| !s.is_empty());
     let sql = format!(
         "{TRACK_SELECT}
-         WHERE ($2::text IS NULL OR t.normalized_title ILIKE '%' || $2 || '%'
-                OR similarity(t.normalized_title, $2) > 0.2)
+         WHERE ($2::text IS NULL
+                OR t.normalized_title ILIKE '%' || $2 || '%'
+                OR ar.normalized_name ILIKE '%' || $2 || '%'
+                OR (COALESCE(t.normalized_title, '') || ' ' ||
+                    COALESCE(ar.normalized_name, '')) ILIKE '%' || $2 || '%'
+                OR similarity(t.normalized_title, $2) > 0.2
+                OR similarity(COALESCE(ar.normalized_name, ''), $2) > 0.2
+                OR word_similarity($2, COALESCE(t.normalized_title, '') || ' ' ||
+                    COALESCE(ar.normalized_name, '')) > 0.4)
            AND ($3::uuid IS NULL OR t.primary_artist_id = $3)
            AND ($4::uuid IS NULL OR t.album_id = $4)
            AND ($5::bool IS NULL OR ($5 AND best.quality_tier IS NOT NULL)
@@ -266,9 +278,23 @@ pub async fn list_albums(
                (SELECT count(*) FROM tracks t WHERE t.album_id = al.id) AS track_count
         FROM albums al
         LEFT JOIN artists ar ON ar.id = al.primary_artist_id
-        WHERE ($1::text IS NULL OR al.normalized_title ILIKE '%' || $1 || '%')
+        WHERE ($1::text IS NULL
+               OR al.normalized_title ILIKE '%' || $1 || '%'
+               OR ar.normalized_name ILIKE '%' || $1 || '%'
+               OR (COALESCE(al.normalized_title, '') || ' ' ||
+                   COALESCE(ar.normalized_name, '')) ILIKE '%' || $1 || '%'
+               OR similarity(al.normalized_title, $1) > 0.2
+               OR similarity(COALESCE(ar.normalized_name, ''), $1) > 0.2
+               OR word_similarity($1, COALESCE(al.normalized_title, '') || ' ' ||
+                   COALESCE(ar.normalized_name, '')) > 0.4)
           AND ($2::uuid IS NULL OR al.primary_artist_id = $2)
-        ORDER BY CASE WHEN $1::text IS NULL THEN 0 ELSE similarity(al.normalized_title, $1) END DESC,
+        ORDER BY CASE WHEN $1::text IS NULL THEN 0 ELSE GREATEST(
+                     similarity(al.normalized_title, $1),
+                     similarity(COALESCE(ar.normalized_name, ''), $1),
+                     word_similarity($1, COALESCE(al.normalized_title, '') || ' ' ||
+                         COALESCE(ar.normalized_name, '')),
+                     word_similarity(COALESCE(al.normalized_title, ''), $1)
+                 ) END DESC,
                  al.release_year DESC NULLS LAST
         LIMIT $3 OFFSET $4
         "#,
@@ -333,8 +359,15 @@ pub async fn list_artists(
                (SELECT count(*) FROM albums al WHERE al.primary_artist_id = ar.id) AS album_count,
                (SELECT count(*) FROM tracks t WHERE t.primary_artist_id = ar.id) AS track_count
         FROM artists ar
-        WHERE ($1::text IS NULL OR ar.normalized_name ILIKE '%' || $1 || '%')
-        ORDER BY CASE WHEN $1::text IS NULL THEN 0 ELSE similarity(ar.normalized_name, $1) END DESC,
+        WHERE ($1::text IS NULL
+               OR ar.normalized_name ILIKE '%' || $1 || '%'
+               OR similarity(ar.normalized_name, $1) > 0.2
+               OR word_similarity($1, ar.normalized_name) > 0.4)
+        ORDER BY CASE WHEN $1::text IS NULL THEN 0 ELSE GREATEST(
+                     similarity(ar.normalized_name, $1),
+                     word_similarity($1, ar.normalized_name),
+                     word_similarity(ar.normalized_name, $1)
+                 ) END DESC,
                  ar.name ASC
         LIMIT $2 OFFSET $3
         "#,

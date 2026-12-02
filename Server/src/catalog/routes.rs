@@ -6,7 +6,9 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::acquisition::identity::{DeezerOracle, Track as CanonicalTrack};
+use crate::acquisition::identity::{
+    parse_link, split_artist_title, DeezerOracle, Track as CanonicalTrack,
+};
 use crate::auth::extractors::AuthUser;
 use crate::catalog::{covers, search, AlbumDto, ArtistDto, AudioVariantDto, TrackDto};
 use crate::error::{ApiResult, AppError};
@@ -130,7 +132,19 @@ pub async fn search_remote(
     }
     let oracle = DeezerOracle::new(&state.cfg.deezer_base, &state.cfg.http_contact);
     let limit = query.limit.unwrap_or(10).clamp(1, 25) as usize;
-    let candidates = oracle.search(&state.http, q, "", limit).await;
+    let mut candidates: Vec<CanonicalTrack> = Vec::new();
+    if let Some(link) = parse_link(q) {
+        match oracle.link(&state.http, &link.kind, &link.id).await {
+            Ok(tracks) => candidates = tracks.into_iter().take(limit).collect(),
+            Err(error) => {
+                tracing::warn!(%error, "remote link lookup failed, falling back to text search");
+            }
+        }
+    }
+    if candidates.is_empty() {
+        let (artist, title) = split_artist_title(q);
+        candidates = oracle.search(&state.http, &title, &artist, limit).await;
+    }
     let items = candidates
         .into_iter()
         .map(|t| RemoteTrackDto {

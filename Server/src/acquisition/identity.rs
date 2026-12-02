@@ -64,6 +64,25 @@ pub fn fold(s: &str) -> String {
         .join(" ")
 }
 
+/// Search-specific normalization: strip apostrophes before `fold` so a
+/// contraction such as `won't` matches the `wont` used by providers.
+fn fold_search(s: &str) -> String {
+    let stripped: String = s.chars().filter(|c| *c != '\'' && *c != '’').collect();
+    fold(&stripped)
+}
+
+/// Split user input on the common "Artist - Title" separators. With no
+/// separator the whole trimmed text is the title and the artist is empty.
+pub fn split_artist_title(text: &str) -> (String, String) {
+    let text = text.trim();
+    for sep in [" - ", " – ", " — "] {
+        if let Some((artist, title)) = text.split_once(sep) {
+            return (artist.trim().to_string(), title.trim().to_string());
+        }
+    }
+    (String::new(), text.to_string())
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Track {
     pub title: String,
@@ -296,6 +315,50 @@ fn track_from_deezer(t: DeezerTrack, source: &str) -> Track {
     }
 }
 
+/// Score a candidate's title against the wanted title. The wanted title is
+/// compared with both the candidate title and its "title artist" form, taking
+/// the best so extra artist tokens do not penalise an otherwise exact match.
+fn candidate_title_score(want_title: &str, candidate: &Track) -> f64 {
+    let by_title = token_set_ratio(want_title, &fold_search(&candidate.title));
+    let combined = format!("{} {}", candidate.title, candidate.artist);
+    let by_combined = token_set_ratio(want_title, &fold_search(&combined));
+    by_title.max(by_combined)
+}
+
+/// Rank raw Deezer search results without touching the network so the
+/// matching rules can be unit tested. When no artist is supplied only the
+/// title similarity contributes; otherwise title dominates at 60 %.
+fn rank_candidates(
+    want_title: &str,
+    want_artist: &str,
+    items: Vec<serde_json::Value>,
+    limit: usize,
+) -> Vec<Track> {
+    let want_t = fold_search(want_title);
+    let want_a = fold_search(want_artist);
+    let mut ranked: Vec<(f64, Track)> = Vec::new();
+    for item in items.into_iter().take(limit.saturating_mul(3)) {
+        let Ok(t) = serde_json::from_value::<DeezerTrack>(item) else {
+            continue;
+        };
+        let tr = track_from_deezer(t, "deezer");
+        let s_t = candidate_title_score(&want_t, &tr);
+        let score = if want_a.is_empty() {
+            s_t
+        } else {
+            0.6 * s_t + 0.4 * token_set_ratio(&want_a, &fold_search(&tr.artist))
+        };
+        ranked.push((score, tr));
+    }
+    ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    ranked
+        .into_iter()
+        .take(limit)
+        .filter(|(score, _)| *score > 50.0)
+        .map(|(_, t)| t)
+        .collect()
+}
+
 #[derive(Clone)]
 pub struct DeezerOracle {
     base: String,
@@ -383,33 +446,12 @@ impl DeezerOracle {
                 return Vec::new();
             }
         };
-        let want_t = fold(title);
-        let want_a = fold(artist);
-        let mut ranked: Vec<(f64, Track)> = Vec::new();
-        for item in value
+        let items = value
             .get("data")
             .and_then(|v| v.as_array())
             .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .take(limit * 3)
-        {
-            let Ok(t) = serde_json::from_value::<DeezerTrack>(item) else {
-                continue;
-            };
-            let tr = track_from_deezer(t, "deezer");
-            let s_t = token_set_ratio(&want_t, &fold(&tr.title));
-            let s_a = token_set_ratio(&want_a, &fold(&tr.artist));
-            let score = 0.6 * s_t + 0.4 * s_a;
-            ranked.push((score, tr));
-        }
-        ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        ranked
-            .into_iter()
-            .take(limit)
-            .filter(|(score, _)| *score > 55.0)
-            .map(|(_, t)| t)
-            .collect()
+            .unwrap_or_default();
+        rank_candidates(title, artist, items, limit)
     }
 
     pub async fn by_isrc(&self, http: &Client, isrc: &str) -> Result<Option<Track>> {
@@ -753,13 +795,7 @@ pub async fn resolve(http: &Client, oracle: &DeezerOracle, text: &str) -> Result
         };
     }
 
-    let (artist, title) = if let Some((a, t)) = text.split_once(" - ") {
-        (a.trim().to_string(), t.trim().to_string())
-    } else if let Some((a, t)) = text.split_once(" – ") {
-        (a.trim().to_string(), t.trim().to_string())
-    } else {
-        (String::new(), text.to_string())
-    };
+    let (artist, title) = split_artist_title(text);
 
     if !artist.is_empty() {
         let candidates = oracle.search(http, &title, &artist, 8).await;
@@ -767,7 +803,7 @@ pub async fn resolve(http: &Client, oracle: &DeezerOracle, text: &str) -> Result
             return Ok(candidates.into_iter().take(3).collect());
         }
     }
-    let candidates = oracle.search(http, text, "", 8).await;
+    let candidates = oracle.search(http, &title, "", 8).await;
     if candidates.is_empty() {
         return Err(anyhow!("no canonical identity for {text:?}"));
     }
@@ -788,6 +824,54 @@ mod tests {
         assert_eq!(fold(""), "");
         assert_eq!(fold("Official HD Video"), "");
         assert_eq!(fold("Nos3bleed"), "nos3bleed");
+    }
+
+    #[test]
+    fn split_artist_title_handles_common_separators() {
+        assert_eq!(
+            split_artist_title("pooterdabooter - she won't talk to me"),
+            ("pooterdabooter".into(), "she won't talk to me".into())
+        );
+        assert_eq!(
+            split_artist_title("Artist – Title"),
+            ("Artist".into(), "Title".into())
+        );
+        assert_eq!(
+            split_artist_title("Artist — Title"),
+            ("Artist".into(), "Title".into())
+        );
+        assert_eq!(
+            split_artist_title("  Just a title  "),
+            (String::new(), "Just a title".into())
+        );
+    }
+
+    #[test]
+    fn deezer_ranking_prefers_the_exact_track() {
+        let items = vec![
+            serde_json::json!({
+                "id": 3656326632i64,
+                "title": "she wont talk to me",
+                "artist": { "name": "pooterdabooter" }
+            }),
+            serde_json::json!({
+                "id": 1,
+                "title": "a different song",
+                "artist": { "name": "someone else" }
+            }),
+            serde_json::json!({
+                "id": 2,
+                "title": "unrelated track",
+                "artist": { "name": "another artist" }
+            }),
+        ];
+        let ranked = rank_candidates("she won't talk to me", "pooterdabooter", items.clone(), 5);
+        assert_eq!(ranked.first().and_then(|t| t.deezer_id), Some(3656326632));
+        let ranked_no_artist = rank_candidates("she won't talk to me", "", items, 5);
+        assert_eq!(
+            ranked_no_artist.first().and_then(|t| t.deezer_id),
+            Some(3656326632)
+        );
     }
 
     #[test]

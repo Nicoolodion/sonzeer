@@ -204,30 +204,34 @@
       <ul class="playlists">
         {#each playlists as playlist (playlist.id)}
           <li>
-            <input
-              class="pick"
-              type="checkbox"
-              checked={selected.has(playlist.id)}
-              onchange={() => toggle(playlist.id)}
-              aria-label={`Select ${playlist.name}`}
-            />
-            {#if playlist.image}
-              <Cover
-                kind="remote"
-                url={playlist.image}
-                size={128}
-                alt={playlist.name}
-                radius="7px"
+            <label class="playlist-row">
+              <input
+                class="pick"
+                type="checkbox"
+                checked={selected.has(playlist.id)}
+                onchange={() => toggle(playlist.id)}
+                aria-label={`Select ${playlist.name}`}
               />
-            {:else}
-              <span class="art small"><Music size={16} /></span>
-            {/if}
-            <div class="meta">
-              <p class="title">{playlist.name}</p>
-              <p class="sub">
-                {playlist.owner ? `${playlist.owner} · ` : ''}{playlist.track_count ?? 0} tracks
-              </p>
-            </div>
+              <span class="thumb">
+                {#if playlist.image}
+                  <Cover
+                    kind="remote"
+                    url={playlist.image}
+                    size={128}
+                    alt={playlist.name}
+                    radius="7px"
+                  />
+                {:else}
+                  <span class="art small"><Music size={16} /></span>
+                {/if}
+              </span>
+              <span class="meta">
+                <span class="title">{playlist.name}</span>
+                <span class="sub">
+                  {playlist.owner ? `${playlist.owner} · ` : ''}{playlist.track_count ?? 0} tracks
+                </span>
+              </span>
+            </label>
           </li>
         {/each}
       </ul>
@@ -338,11 +342,19 @@
     flex: none;
   }
   .art.small {
-    width: 40px;
-    height: 40px;
+    width: 100%;
+    height: 100%;
     border-radius: 7px;
   }
+  .thumb {
+    width: 40px;
+    height: 40px;
+    flex: none;
+    border-radius: 7px;
+    overflow: hidden;
+  }
   .meta {
+    display: block;
     min-width: 0;
     flex: 1;
   }
@@ -351,6 +363,9 @@
     margin: 0;
     font-size: 13.5px;
     font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .meta .sub {
     display: block;
@@ -393,16 +408,25 @@
     gap: 6px;
   }
   .playlists li {
+    border-radius: 10px;
+    border: 1px solid transparent;
+  }
+  .playlist-row {
     display: flex;
     align-items: center;
     gap: 11px;
     padding: 8px;
     border-radius: 10px;
-    border: 1px solid transparent;
+    cursor: pointer;
+    user-select: none;
   }
   .playlists li:hover {
     background: var(--surface-2);
     border-color: var(--border);
+  }
+  .playlist-row:has(.pick:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
   .primary,
   .ghost {

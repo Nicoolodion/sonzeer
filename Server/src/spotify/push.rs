@@ -235,7 +235,7 @@ pub async fn run_push(state: &AppState, job: &JobRow) -> Result<Value> {
         } else {
             Method::POST
         };
-        let url = format!("{}/playlists/{}/tracks", client::API_BASE, spotify_id);
+        let url = format!("{}/playlists/{}/items", client::API_BASE, spotify_id);
         let (_, value) = client::request(state, &token, method, &url, Some(body))
             .await
             .map_err(|e| anyhow!("Spotify push failed: {e}"))?;

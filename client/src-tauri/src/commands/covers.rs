@@ -71,23 +71,35 @@ async fn playlist_cover(
             None,
         )
         .await?;
-    let first = response
+    let items = response
         .body
         .get("items")
         .and_then(|items| items.as_array())
-        .and_then(|items| items.first())
         .ok_or_else(|| ApiError::new(404, "cover_not_found", "No cover", "Playlist is empty"))?;
-    if let Some(path) = first.get("cover_url").and_then(|value| value.as_str()) {
-        return session.client.get_bytes(path).await;
+    // The first track may not have artwork yet (for example right after an
+    // import). Try a few entries before giving up so the playlist tile fills.
+    for item in items.iter().take(12) {
+        if let Some(path) = item.get("cover_url").and_then(|value| value.as_str()) {
+            if let Ok(bytes) = session.client.get_bytes(path).await {
+                return Ok(bytes);
+            }
+        }
+        if let Some(track_id) = item.get("id").and_then(|id| id.as_str()) {
+            if let Ok(bytes) = session
+                .client
+                .get_bytes(&format!("/api/v1/tracks/{track_id}/cover"))
+                .await
+            {
+                return Ok(bytes);
+            }
+        }
     }
-    let track_id = first
-        .get("id")
-        .and_then(|id| id.as_str())
-        .ok_or_else(|| ApiError::new(404, "cover_not_found", "No cover", "Track has no cover"))?;
-    session
-        .client
-        .get_bytes(&format!("/api/v1/tracks/{track_id}/cover"))
-        .await
+    Err(ApiError::new(
+        404,
+        "cover_not_found",
+        "No cover",
+        "No track in the playlist has cover art yet",
+    ))
 }
 
 async fn fetch_remote(state: &AppState, raw_url: &str) -> Result<Vec<u8>, ApiError> {

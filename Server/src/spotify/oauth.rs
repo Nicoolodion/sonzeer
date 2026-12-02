@@ -430,10 +430,10 @@ pub async fn list_playlist_tracks(
 ) -> ApiResult<Json<Value>> {
     require_spotify(&state)?;
     let (_, token) = client::ensure_session(&state, user.id).await?;
-    let limit = query.limit.unwrap_or(100).clamp(1, 100);
+    let limit = query.limit.unwrap_or(50).clamp(1, 50);
     let offset = query.offset.unwrap_or(0).max(0);
     let url = format!(
-        "{}/playlists/{}/tracks?limit={limit}&offset={offset}&additional_types=track",
+        "{}/playlists/{}/items?limit={limit}&offset={offset}&additional_types=track",
         client::API_BASE,
         spotify_playlist_id
     );
@@ -485,6 +485,12 @@ pub fn simplify_items(value: &Value) -> Vec<Value> {
                 "artists": artists,
                 "album": track.get("album").and_then(|a| a.get("name")),
                 "album_release_date": track.get("album").and_then(|a| a.get("release_date")),
+                "cover": track
+                    .get("album")
+                    .and_then(|a| a.get("images"))
+                    .and_then(|i| i.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|i| i.get("url")),
                 "duration_ms": track.get("duration_ms"),
                 "isrc": track.get("external_ids").and_then(|e| e.get("isrc")),
                 "unavailable": false,

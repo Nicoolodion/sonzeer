@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::acquisition::identity::{DeezerOracle, Track as CanonicalTrack};
+use crate::catalog::covers;
 use crate::catalog::match_or_create;
 use crate::jobs::events;
 use crate::jobs::queue::{self, JobRow};
@@ -21,6 +22,8 @@ async fn playlist_meta(state: &AppState, token: &str, spotify_id: &str) -> Value
     .unwrap_or(Value::Null)
 }
 
+const ITEMS_PAGE_SIZE: i64 = 50;
+
 async fn fetch_all_items(
     state: &AppState,
     token: &str,
@@ -30,16 +33,20 @@ async fn fetch_all_items(
     let mut offset = 0i64;
     loop {
         let url = format!(
-            "{}/playlists/{spotify_id}/tracks?limit=100&offset={offset}&additional_types=track",
+            "{}/playlists/{spotify_id}/items?limit={ITEMS_PAGE_SIZE}&offset={offset}&additional_types=track",
             client::API_BASE
         );
         let value = client::get_json(state, token, &url).await?;
         let batch = crate::spotify::oauth::simplify_items(&value);
         let total = value.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
-        let batch_len = batch.len();
+        let page_len = value
+            .get("items")
+            .and_then(|v| v.as_array())
+            .map(|items| items.len())
+            .unwrap_or(0);
         items.extend(batch);
-        offset += batch_len as i64;
-        if batch_len < 100 || offset >= total {
+        offset += page_len as i64;
+        if page_len < ITEMS_PAGE_SIZE as usize || offset >= total {
             break;
         }
     }
@@ -139,6 +146,11 @@ async fn canonical_for_item(
             .take(4)
             .collect(),
         source: "spotify".into(),
+        cover: item
+            .get("cover")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         ..Default::default()
     })
 }
@@ -247,6 +259,17 @@ async fn import_items(
             }
         };
         seen_tracks.push(track_id);
+
+        // Attach artwork while the playlist is being imported. The cover is
+        // also used by the playlist tile, so fetch it before the card first
+        // renders instead of waiting for a lazy lookup.
+        if !canonical.cover.is_empty() {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                covers::ensure_track_cover(ctx.state, track_id, Some(&canonical.cover)),
+            )
+            .await;
+        }
 
         if let Some(spotify_id) = item.get("spotify_id").and_then(|v| v.as_str()) {
             let _ = sqlx::query(
