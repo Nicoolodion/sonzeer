@@ -5,7 +5,11 @@
   import { errorMessage } from '$lib/api/errors';
   import { relativeTime } from '$lib/audio/format';
 
-  let status = $state<{ connected: boolean } | null>(null);
+  let status = $state<{
+    linked: boolean;
+    configured: boolean;
+    display_name?: string | null;
+  } | null>(null);
   let issues = $state<Array<Record<string, unknown>>>([]);
   let loading = $state(true);
 
@@ -29,7 +33,12 @@
 
 <div class="page">
   <h1 class="editorial">Spotify sync</h1>
-  <p class="hint">Status: {status?.connected ? 'connected' : 'not connected'}</p>
+  <p class="hint">
+    Server: {status?.configured ? 'Spotify credentials configured' : 'Spotify not configured'}
+    · Your account: {status?.linked
+      ? `linked${status.display_name ? ` as ${status.display_name}` : ''}`
+      : 'not linked'}
+  </p>
 
   {#if loading}
     <p class="hint">Loading…</p>

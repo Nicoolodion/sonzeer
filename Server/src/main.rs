@@ -90,6 +90,9 @@ enum AdminCommand {
 }
 
 fn main() -> Result<()> {
+    // Self-hosted runs often start the binary directly instead of compose;
+    // loading .env keeps those setups consistent with the Docker path.
+    let _ = dotenvy::dotenv();
     let cli = Cli::parse();
     let command = cli.command.unwrap_or(Command::Serve {
         role: "all".to_string(),

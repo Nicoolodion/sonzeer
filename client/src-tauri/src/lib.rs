@@ -120,6 +120,7 @@ pub fn run() {
             commands::spotify::spotify_open_authorize,
             commands::app::app_info,
             commands::app::app_diagnostics,
+            commands::system::open_external,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sonzeer");

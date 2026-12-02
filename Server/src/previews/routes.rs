@@ -75,6 +75,24 @@ LEFT JOIN artists ar ON ar.id = t.primary_artist_id
 LEFT JOIN audio_files af ON af.id = p.audio_file_id
 "#;
 
+/// Load one preview as the same DTO `GET /previews/{id}` returns. Creation
+/// uses it too, so both endpoints always expose `id` (not `preview_id`).
+pub async fn preview_dto(
+    state: &AppState,
+    user_id: Uuid,
+    preview_id: Uuid,
+) -> Result<PreviewDto, AppError> {
+    let row = sqlx::query_as::<_, PreviewRow>(&format!(
+        "{PREVIEW_SELECT} WHERE p.id = $1 AND p.user_id = $2"
+    ))
+    .bind(preview_id)
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("not_found", "Preview not found"))?;
+    Ok(row.into())
+}
+
 pub async fn list(
     State(state): State<AppState>,
     user: AuthUser,
@@ -95,15 +113,7 @@ pub async fn get_one(
     user: AuthUser,
     Path(preview_id): Path<Uuid>,
 ) -> ApiResult<Json<PreviewDto>> {
-    let row = sqlx::query_as::<_, PreviewRow>(&format!(
-        "{PREVIEW_SELECT} WHERE p.id = $1 AND p.user_id = $2"
-    ))
-    .bind(preview_id)
-    .bind(user.id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::not_found("not_found", "Preview not found"))?;
-    Ok(Json(row.into()))
+    Ok(Json(preview_dto(&state, user.id, preview_id).await?))
 }
 
 pub async fn delete_one(
@@ -173,14 +183,13 @@ pub async fn create(
     State(state): State<AppState>,
     user: AuthUser,
     Json(body): Json<serde_json::Value>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<PreviewDto>> {
     let track_id = body
         .get("track_id")
         .and_then(|v| v.as_str())
         .and_then(|s| Uuid::parse_str(s).ok())
         .ok_or_else(|| AppError::validation("track_id is required"))?;
-    let value = super::create_preview(&state, &user, track_id).await?;
-    Ok(Json(value))
+    Ok(Json(super::create_preview(&state, &user, track_id).await?))
 }
 
 pub async fn stream_preview(

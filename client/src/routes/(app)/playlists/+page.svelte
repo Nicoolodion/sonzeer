@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createQuery } from '@tanstack/svelte-query';
+  import { createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { goto } from '$app/navigation';
   import { Plus } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
@@ -9,10 +9,13 @@
   import { queries } from '$lib/api/queries';
   import { profile } from '$lib/stores/profile.svelte';
   import PlaylistCard from '$lib/components/music/PlaylistCard.svelte';
+  import SpotifyImportDialog from '$lib/components/spotify/SpotifyImportDialog.svelte';
   import EmptyState from '$lib/components/primitives/EmptyState.svelte';
   import Spinner from '$lib/components/primitives/Spinner.svelte';
 
   const profileId = $derived(profile.profile?.id ?? '');
+  const queryClient = useQueryClient();
+  let importDialog = $state<{ open: () => void } | null>(null);
   const list = createQuery(() => ({
     ...queries.playlists(profileId),
     enabled: !!profile.profile?.id
@@ -21,6 +24,11 @@
   let name = $state('');
   let description = $state('');
   let busy = $state(false);
+
+  async function onSpotifyImported(playlistIds: string[]) {
+    await queryClient.invalidateQueries({ queryKey: ['playlists', profileId] });
+    if (playlistIds.length === 1) await goto(`/playlists/${playlistIds[0]}`);
+  }
 
   async function create(event: SubmitEvent) {
     event.preventDefault();
@@ -47,9 +55,12 @@
       <p class="eyebrow">Collections</p>
       <h1 class="editorial">Playlists</h1>
     </div>
-    <button class="primary" onclick={() => dialog?.showModal()}
-      ><Plus size={15} /> New playlist</button
-    >
+    <div class="actions">
+      <button class="ghost import" onclick={() => importDialog?.open()}>Import from Spotify</button>
+      <button class="primary" onclick={() => dialog?.showModal()}
+        ><Plus size={15} /> New playlist</button
+      >
+    </div>
   </header>
 
   {#if list.isLoading}
@@ -82,6 +93,8 @@
   </form>
 </dialog>
 
+<SpotifyImportDialog bind:this={importDialog} onimported={onSpotifyImported} />
+
 <style>
   .page {
     max-width: 1100px;
@@ -105,6 +118,12 @@
   h1 {
     margin: 0;
     font-size: clamp(32px, 5vw, 46px);
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
   }
   .grid {
     display: grid;

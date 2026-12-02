@@ -1,31 +1,98 @@
 //! OS secure storage for refresh tokens and the optional instance password.
 //!
 //! Desktop uses the platform keyring (Secret Service on Linux, Credential
-//! Manager on Windows). Android falls back to an in-memory store until the
-//! EncryptedSharedPreferences plugin lands, which means the user signs in again
-//! on the next launch; no plaintext secret is ever written to disk.
+//! Manager on Windows). When no keyring daemon is available (common inside
+//! Flatpak/headless sessions) a per-installation file with mode 0600 keeps the
+//! refresh token so the user does not have to sign in on every launch. Android
+//! falls back to an in-memory store until EncryptedSharedPreferences lands.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use sonzeer_core::profiles::{MemorySecretStore, SecretStore, StoreError};
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+use sonzeer_core::profiles::MemorySecretStore;
+use sonzeer_core::profiles::{SecretStore, StoreError};
 
 pub const SERVICE: &str = "app.sonzeer.client";
 
-pub fn build() -> Arc<dyn SecretStore> {
+pub fn build(config_dir: &Path) -> Arc<dyn SecretStore> {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         match KeyringStore::new(SERVICE) {
             Ok(store) => {
                 tracing::info!("using OS keyring for profile secrets");
-                return Arc::new(store);
+                Arc::new(store)
             }
             Err(error) => {
-                tracing::warn!(%error, "OS keyring unavailable; secrets stay in memory");
+                tracing::warn!(%error, "OS keyring unavailable; using 0600 secret file");
+                Arc::new(FileSecretStore::new(config_dir.join("secrets.json")))
             }
         }
     }
-    Arc::new(MemorySecretStore::new())
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = config_dir;
+        Arc::new(MemorySecretStore::new())
+    }
+}
+
+/// Minimal JSON secret store used only when the OS keyring is unavailable.
+/// The file is written atomically with mode 0600 on Unix.
+pub struct FileSecretStore {
+    path: PathBuf,
+    lock: std::sync::Mutex<()>,
+}
+
+impl FileSecretStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            lock: std::sync::Mutex::new(()),
+        }
+    }
+
+    fn read(&self) -> BTreeMap<String, String> {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn write(&self, map: &BTreeMap<String, String>) -> Result<(), StoreError> {
+        let bytes = serde_json::to_vec_pretty(map).map_err(|e| StoreError::new(e.to_string()))?;
+        let tmp = self.path.with_extension("tmp");
+        std::fs::write(&tmp, bytes).map_err(|e| StoreError::new(e.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&tmp, &self.path).map_err(|e| StoreError::new(e.to_string()))
+    }
+}
+
+#[async_trait]
+impl SecretStore for FileSecretStore {
+    async fn get(&self, key: &str) -> Result<Option<String>, StoreError> {
+        let _guard = self.lock.lock().unwrap();
+        Ok(self.read().remove(key))
+    }
+
+    async fn set(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        let _guard = self.lock.lock().unwrap();
+        let mut map = self.read();
+        map.insert(key.to_string(), value.to_string());
+        self.write(&map)
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), StoreError> {
+        let _guard = self.lock.lock().unwrap();
+        let mut map = self.read();
+        map.remove(key);
+        self.write(&map)
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]

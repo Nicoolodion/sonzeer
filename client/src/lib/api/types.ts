@@ -193,6 +193,36 @@ export interface AddTracksResult {
   job_ids: string[];
 }
 
+export interface SpotifyStatus {
+  /** Account linked for this user. */
+  linked: boolean;
+  /** Older alias kept by the server; equals `linked`. */
+  connected?: boolean;
+  /** Server has a client id and secret configured. */
+  configured: boolean;
+  enabled?: boolean;
+  spotify_user_id?: string;
+  display_name?: string | null;
+  email?: string | null;
+  scopes?: string[];
+  token_expires_at?: string;
+}
+
+export interface SpotifyPlaylist {
+  id: string;
+  name: string;
+  description?: string | null;
+  owner?: string | null;
+  track_count?: number | null;
+  snapshot_id?: string | null;
+  image?: string | null;
+}
+
+export interface SpotifyImportResult {
+  playlist_id: string;
+  job_id: string;
+}
+
 export interface Preview {
   id: string;
   track_id: string;
@@ -227,7 +257,12 @@ export interface Job {
   created_at: string;
   updated_at?: string | null;
   attempts?: number | null;
+  max_attempts?: number | null;
   error?: string | null;
+  last_error?: string | null;
+  payload?: Record<string, unknown>;
+  run_after?: string | null;
+  finished_at?: string | null;
 }
 
 export interface CoverInfo {
@@ -251,6 +286,7 @@ export interface QueueItem {
   source: 'track' | 'preview';
   audio_file_id?: string | null;
   preview_id?: string | null;
+  quality?: string | null;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use symphonia::core::io::MediaSource;
 
+use crate::audio::preload::Preloaded;
 use crate::auth::AuthManager;
 use crate::error::ApiError;
 use crate::range::{ChunkWindow, ContentRange};
@@ -48,17 +49,41 @@ impl HttpRangeSource {
         url: String,
         chunk_size: u64,
         window_chunks: usize,
+        preloaded: Option<Preloaded>,
     ) -> Self {
+        let chunk_size = chunk_size.max(1);
+        let mut window = ChunkWindow::new(chunk_size, window_chunks);
+        let mut total_hint = u64::MAX;
+        if let Some(prefix) = preloaded {
+            if let Some(total) = prefix.total {
+                window.set_total_len(Some(total));
+                total_hint = total;
+            }
+            let len = prefix.bytes.len() as u64;
+            let complete = prefix.total.is_some_and(|total| len >= total);
+            let full_chunks = if complete {
+                len.div_ceil(chunk_size)
+            } else {
+                len / chunk_size
+            };
+            for index in 0..full_chunks {
+                let start = (index * chunk_size) as usize;
+                let end = ((index + 1) * chunk_size).min(len) as usize;
+                if start < end {
+                    window.insert(index, prefix.bytes[start..end].to_vec());
+                }
+            }
+        }
         let shared = Arc::new(Shared {
             state: Mutex::new(SourceState {
-                window: ChunkWindow::new(chunk_size, window_chunks),
+                window,
                 fatal: None,
                 stopped: false,
             }),
             cv: Condvar::new(),
             wanted: AtomicU64::new(0),
             stop: AtomicBool::new(false),
-            total_hint: AtomicU64::new(u64::MAX),
+            total_hint: AtomicU64::new(total_hint),
         });
         let thread = {
             let shared = shared.clone();
@@ -145,6 +170,9 @@ impl Read for HttpRangeSource {
                     let taken = bytes.len();
                     buf[..taken].copy_from_slice(&bytes);
                     self.position += taken as u64;
+                    // Keep the fetcher ahead of the decoder, not only after a
+                    // miss; otherwise a full preloaded window would idle.
+                    self.shared.wanted.store(self.position, Ordering::Relaxed);
                     return Ok(taken);
                 }
                 self.shared.wanted.store(self.position, Ordering::Relaxed);
@@ -267,6 +295,27 @@ async fn fetch_loop(
 struct Fetched {
     bytes: Vec<u8>,
     total: Option<u64>,
+}
+
+/// Fetch at most `max` bytes from the start of a stream. Used for preloading
+/// the next queue item; any error is reported as `None`.
+pub(crate) async fn fetch_prefix(
+    client: &reqwest::Client,
+    auth: &AuthManager,
+    url: &str,
+    max: u64,
+) -> Option<(Vec<u8>, Option<u64>)> {
+    if max == 0 {
+        return None;
+    }
+    match fetch_range(client, auth, url, 0, max - 1).await {
+        Ok(Fetched { bytes, total }) if !bytes.is_empty() => Some((bytes, total)),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::debug!(%error, "stream preload failed");
+            None
+        }
+    }
 }
 
 async fn fetch_range(
@@ -452,7 +501,7 @@ mod tests {
         .unwrap();
 
         let client = reqwest::Client::new();
-        let mut source = HttpRangeSource::new(client, auth, url, 4096, 8);
+        let mut source = HttpRangeSource::new(client, auth, url, 4096, 8, None);
         let mut buf = vec![0u8; 1000];
         let n = source.read(&mut buf).unwrap();
         assert_eq!(n, 1000);

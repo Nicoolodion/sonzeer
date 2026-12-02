@@ -14,7 +14,7 @@
 
   import { library, player as playerApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
-  import { formatDuration } from '$lib/audio/format';
+  import { formatDuration, qualityLabel } from '$lib/audio/format';
   import { player } from '$lib/stores/player.svelte';
   import { ui } from '$lib/stores/ui.svelte';
   import Cover from '$lib/components/music/Cover.svelte';
@@ -92,6 +92,11 @@
       <h2 class="editorial">{player.item.title}</h2>
       <p>{player.item.artist || 'Unknown artist'}</p>
       {#if player.item.album}<p class="album">{player.item.album}</p>{/if}
+      {#if player.item.quality}
+        <p class="quality">{qualityLabel(player.item.quality)}</p>
+      {:else if player.item.source === 'preview'}
+        <p class="quality">Preview</p>
+      {/if}
     </div>
 
     <div class="timeline">
@@ -229,6 +234,16 @@
   }
   .meta .album {
     font-size: 12px;
+    color: var(--text-faint);
+  }
+  .meta .quality {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
     color: var(--text-faint);
   }
   .timeline {

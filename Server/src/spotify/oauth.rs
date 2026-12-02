@@ -34,19 +34,25 @@ fn require_spotify(state: &AppState) -> ApiResult<()> {
 
 pub async fn status(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
     let account = client::load_account(&state, user.id).await?;
+    let configured = state.cfg.spotify_enabled();
     Ok(Json(match account {
         Some(account) => json!({
             "linked": true,
+            // Kept for older clients that read `connected`.
+            "connected": true,
+            "configured": configured,
             "spotify_user_id": account.spotify_user_id,
             "display_name": account.display_name,
             "email": account.email,
             "scopes": account.scopes,
             "token_expires_at": account.expires_at,
-            "enabled": state.cfg.spotify_enabled(),
+            "enabled": configured,
         }),
         None => json!({
             "linked": false,
-            "enabled": state.cfg.spotify_enabled(),
+            "connected": false,
+            "configured": configured,
+            "enabled": configured,
         }),
     }))
 }
@@ -463,30 +469,44 @@ pub async fn import_playlist(
                     .map(str::to_string)
             })
             .unwrap_or_else(|| "Spotify playlist".to_string());
-        let id = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO playlists
-                (id, owner_user_id, name, description, source, spotify_playlist_id,
-                 spotify_owner_id, sync_enabled)
-             VALUES ($1, $2, $3, $4, 'spotify', $5, $6, true)",
+        // Importing a playlist that is already linked should refresh it, not
+        // fail on the (owner, spotify_playlist_id) unique index.
+        let existing: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM playlists
+             WHERE owner_user_id = $1 AND spotify_playlist_id = $2",
         )
-        .bind(id)
         .bind(user.id)
-        .bind(&name)
-        .bind(
-            meta.get("description")
-                .and_then(|v| v.as_str())
-                .unwrap_or(""),
-        )
         .bind(&spotify_id)
-        .bind(
-            meta.get("owner")
-                .and_then(|o| o.get("id"))
-                .and_then(|v| v.as_str()),
-        )
-        .execute(&state.db)
+        .fetch_optional(&state.db)
         .await?;
-        (id, spotify_id)
+        if let Some(id) = existing {
+            (id, spotify_id)
+        } else {
+            let id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO playlists
+                    (id, owner_user_id, name, description, source, spotify_playlist_id,
+                     spotify_owner_id, sync_enabled)
+                 VALUES ($1, $2, $3, $4, 'spotify', $5, $6, true)",
+            )
+            .bind(id)
+            .bind(user.id)
+            .bind(&name)
+            .bind(
+                meta.get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            )
+            .bind(&spotify_id)
+            .bind(
+                meta.get("owner")
+                    .and_then(|o| o.get("id"))
+                    .and_then(|v| v.as_str()),
+            )
+            .execute(&state.db)
+            .await?;
+            (id, spotify_id)
+        }
     };
 
     let job = queue::enqueue(

@@ -1,6 +1,6 @@
 [package]
 name = "sonzeer"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.90"
 description = "Sonzeer music server: catalog, acquisition, streaming and Spotify sync"
@@ -16,6 +16,7 @@ base64 = "0.22"
 blake3 = "1"
 chacha20poly1305 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 fs2 = "0.4"

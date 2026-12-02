@@ -28,6 +28,9 @@ import type {
   RepeatMode,
   SearchResults,
   SessionView,
+  SpotifyImportResult,
+  SpotifyPlaylist,
+  SpotifyStatus,
   Track,
   TrackDetail
 } from './types';
@@ -244,16 +247,20 @@ export const jobs = {
 // -- Spotify ----------------------------------------------------------------
 
 export const spotify = {
-  status: () => get<{ connected: boolean; display_name?: string | null }>('/api/v1/spotify/status'),
+  status: () => get<SpotifyStatus>('/api/v1/spotify/status'),
   authorize: () => call<{ authorize_url: string; expires_in: number }>('spotify_open_authorize'),
   playlists: (offset = 0, limit = 50) =>
     get<{
-      items: Array<{ id: string; name: string; track_count: number }>;
+      items: SpotifyPlaylist[];
+      total: number;
       next_offset?: number | null;
     }>('/api/v1/spotify/playlists', { offset, limit }),
   import: (spotifyPlaylistId: string) =>
-    post<PlaylistDetail>('/api/v1/spotify/import', { spotify_playlist_id: spotifyPlaylistId }),
-  disconnect: () => del<void>('/api/v1/spotify')
+    post<SpotifyImportResult>('/api/v1/spotify/import', {
+      spotify_playlist_id: spotifyPlaylistId
+    }),
+  disconnect: () => del<void>('/api/v1/spotify'),
+  openExternal: (url: string) => call<void>('open_external', { url })
 };
 
 // -- Admin ------------------------------------------------------------------
@@ -268,11 +275,16 @@ export const admin = {
   deleteUser: (id: string, purge = false) =>
     del<void>(`/api/v1/admin/users/${id}${purge ? '?purge=true' : ''}`),
   resetPassword: (id: string) =>
-    post<{ password: string }>(`/api/v1/admin/users/${id}/reset-password`),
+    post<{ temporary_password?: string; password?: string }>(
+      `/api/v1/admin/users/${id}/reset-password`
+    ),
   settings: () => get<Record<string, unknown>>('/api/v1/admin/settings'),
   updateSettings: (input: Record<string, unknown>) =>
     patch<Record<string, unknown>>('/api/v1/admin/settings', input),
-  jobs: (query: Query = {}) => get<{ items: Job[] }>('/api/v1/admin/jobs', query),
+  jobs: async (query: Query = {}) => {
+    const response = await get<Job[] | { items?: Job[] }>('/api/v1/admin/jobs', query);
+    return { items: Array.isArray(response) ? response : (response.items ?? []) };
+  },
   auditLog: (query: Query = {}) =>
     get<ListResponse<Record<string, unknown>>>('/api/v1/admin/audit-log', query),
   spotifyIssues: () =>

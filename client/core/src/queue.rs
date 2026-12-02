@@ -41,6 +41,9 @@ pub struct QueueItem {
     pub audio_file_id: Option<String>,
     #[serde(default)]
     pub preview_id: Option<String>,
+    /// Quality label of the best variant for this track (e.g. "flac-24/96").
+    #[serde(default)]
+    pub quality: Option<String>,
 }
 
 impl QueueItem {
@@ -55,6 +58,7 @@ impl QueueItem {
             source: TrackSource::Track,
             audio_file_id: None,
             preview_id: None,
+            quality: None,
         }
     }
 }

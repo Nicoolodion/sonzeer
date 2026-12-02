@@ -7,3 +7,4 @@ pub mod playlists;
 pub mod prefs;
 pub mod profiles;
 pub mod spotify;
+pub mod system;

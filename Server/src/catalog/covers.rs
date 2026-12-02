@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::storage::paths;
 use crate::storage::stream::bytes_response;
 
 #[derive(sqlx::FromRow)]
@@ -74,6 +75,72 @@ pub async fn serve_cover(state: &AppState, cover_id: Option<Uuid>) -> Result<Res
         &format!("\"{}\"", row.content_hash),
         bytes,
     ))
+}
+
+/// Download and attach a cover immediately after a remote track is resolved,
+/// so the library list has artwork without waiting for the acquisition job.
+/// Best effort: any network or validation failure leaves the track unchanged.
+pub async fn ensure_track_cover(
+    state: &AppState,
+    track_id: Uuid,
+    cover_url: Option<&str>,
+) -> Result<(), AppError> {
+    let Some(url) = cover_url.map(str::trim).filter(|u| !u.is_empty()) else {
+        return Ok(());
+    };
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Ok(());
+    }
+    if cover_id_for_track(&state.db, track_id).await?.is_some() {
+        return Ok(());
+    }
+    let response = match state
+        .http
+        .get(url)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+    {
+        Ok(response) if response.status().is_success() => response,
+        _ => return Ok(()),
+    };
+    let mime = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .split(';')
+        .next()
+        .unwrap_or("image/jpeg")
+        .trim()
+        .to_lowercase();
+    if !mime.starts_with("image/") {
+        return Ok(());
+    }
+    let bytes = match response.bytes().await {
+        Ok(bytes) if !bytes.is_empty() && bytes.len() < 8 * 1024 * 1024 => bytes,
+        _ => return Ok(()),
+    };
+    let hash = blake3::hash(&bytes).to_hex().to_string();
+    let key = paths::cover_key(&hash);
+    if !state.storage.exists(&key).await {
+        if let Some(parent) = state.storage.absolute(&key).parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        if tokio::fs::write(state.storage.absolute(&key), &bytes)
+            .await
+            .is_err()
+        {
+            return Ok(());
+        }
+    }
+    let cover_id = store_cover(state, &hash, &key, &mime, Some(url)).await?;
+    sqlx::query("UPDATE tracks SET cover_id = COALESCE(cover_id, $2) WHERE id = $1")
+        .bind(track_id)
+        .bind(cover_id)
+        .execute(&state.db)
+        .await?;
+    Ok(())
 }
 
 /// Store a cover from a downloaded URL. Used by acquisition and backfill.

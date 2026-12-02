@@ -186,6 +186,11 @@ pub async fn patch_user(
         if role != "user" && role != "admin" {
             return Err(AppError::validation("role must be user or admin"));
         }
+        if role != &existing.role {
+            return Err(AppError::validation(
+                "user roles cannot be changed after creation",
+            ));
+        }
     }
     if admin.0.id == user_id {
         if body.role.as_deref() == Some("user") {

@@ -194,6 +194,11 @@ pub async fn resolve_track(
     }
 
     let track_id = crate::catalog::match_or_create(&state.db, &canonical).await?;
+    if let Err(error) =
+        covers::ensure_track_cover(&state, track_id, Some(canonical.cover.as_str())).await
+    {
+        tracing::debug!(%error, "cover backfill failed");
+    }
     let track = search::get_track(&state, user.id, track_id)
         .await?
         .ok_or_else(|| AppError::internal("resolved track disappeared"))?;
@@ -461,7 +466,48 @@ pub async fn track_cover(
     _user: AuthUser,
     Path(track_id): Path<Uuid>,
 ) -> ApiResult<axum::response::Response> {
-    let cover_id = covers::cover_id_for_track(&state.db, track_id).await?;
+    let mut cover_id = covers::cover_id_for_track(&state.db, track_id).await?;
+    // Tracks resolved before artwork was cached have no cover yet. Backfill it
+    // lazily once from Deezer so old library entries gain thumbnails too.
+    if cover_id.is_none() {
+        let (deezer_id, isrc) = sqlx::query_as::<_, (Option<i64>, Option<String>)>(
+            "SELECT deezer_id, isrc FROM tracks WHERE id = $1",
+        )
+        .bind(track_id)
+        .fetch_optional(&state.db)
+        .await?
+        .unwrap_or((None, None));
+        if deezer_id.is_some() || isrc.is_some() {
+            let oracle = DeezerOracle::new(&state.cfg.deezer_base, &state.cfg.http_contact);
+            let lookup = async {
+                match deezer_id {
+                    Some(id) => oracle
+                        .link(&state.http, "deezer_track", &id.to_string())
+                        .await
+                        .ok()
+                        .and_then(|tracks| tracks.into_iter().next()),
+                    None => match isrc {
+                        Some(isrc) => oracle.by_isrc(&state.http, &isrc).await.ok().flatten(),
+                        None => None,
+                    },
+                }
+            };
+            // Never hold a cover request for long; the next render retries.
+            let found = tokio::time::timeout(std::time::Duration::from_secs(8), lookup)
+                .await
+                .ok()
+                .flatten();
+            if let Some(track) = found {
+                if !track.cover.is_empty()
+                    && covers::ensure_track_cover(&state, track_id, Some(&track.cover))
+                        .await
+                        .is_ok()
+                {
+                    cover_id = covers::cover_id_for_track(&state.db, track_id).await?;
+                }
+            }
+        }
+    }
     covers::serve_cover(&state, cover_id).await
 }
 
@@ -531,8 +577,92 @@ pub async fn save_track(
     .bind(track_id)
     .fetch_one(&state.db)
     .await?;
-    let job_id = if ready {
-        None
+    if ready {
+        return Ok(Json(serde_json::json!({"saved": true, "job_id": null})));
+    }
+
+    // A preview already on disk is promoted by renaming it; never download
+    // the same track a second time.
+    #[derive(sqlx::FromRow)]
+    struct ActivePreview {
+        id: Uuid,
+        audio_file_id: Option<Uuid>,
+        promoted_at: Option<chrono::DateTime<chrono::Utc>>,
+    }
+    let preview = sqlx::query_as::<_, ActivePreview>(
+        "SELECT id, audio_file_id, promoted_at FROM previews
+         WHERE user_id = $1 AND track_id = $2 AND expires_at > now()
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(user.id)
+    .bind(track_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let job_id = if let Some(preview) = preview {
+        if preview.promoted_at.is_none() {
+            sqlx::query("UPDATE previews SET promoted_at = now() WHERE id = $1")
+                .bind(preview.id)
+                .execute(&state.db)
+                .await?;
+        }
+        let scope = match preview.audio_file_id {
+            Some(audio_id) => {
+                sqlx::query_scalar::<_, String>("SELECT scope FROM audio_files WHERE id = $1")
+                    .bind(audio_id)
+                    .fetch_optional(&state.db)
+                    .await?
+            }
+            None => None,
+        };
+        match scope.as_deref() {
+            // The file is still a private preview: rename it into the library.
+            Some("preview") => {
+                let pending: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM jobs
+                     WHERE kind = 'promote_preview' AND status IN ('queued', 'running')
+                       AND payload->>'preview_id' = $1)",
+                )
+                .bind(preview.id.to_string())
+                .fetch_one(&state.db)
+                .await?;
+                if pending {
+                    None
+                } else {
+                    let job = queue::enqueue(
+                        &state.db,
+                        crate::jobs::kinds::JobKind::PromotePreview,
+                        Some(user.id),
+                        serde_json::json!({
+                            "preview_id": preview.id,
+                            "track_id": track_id,
+                        }),
+                        None,
+                    )
+                    .await?;
+                    Some(job.id)
+                }
+            }
+            Some("library") => None,
+            _ => {
+                // No finished preview audio. If the preview download is still
+                // queued/running it will see `promoted_at` and file itself as a
+                // library track; otherwise fetch normally.
+                let fetching: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM jobs
+                     WHERE kind = 'fetch_preview' AND status IN ('queued', 'running')
+                       AND payload->>'preview_id' = $1)",
+                )
+                .bind(preview.id.to_string())
+                .fetch_one(&state.db)
+                .await?;
+                if fetching {
+                    None
+                } else {
+                    queue::enqueue_fetch_audio_once(&state.db, Some(user.id), track_id).await?
+                }
+            }
+        }
     } else {
         queue::enqueue_fetch_audio_once(&state.db, Some(user.id), track_id).await?
     };
@@ -556,9 +686,10 @@ pub async fn create_preview(
     State(state): State<AppState>,
     user: AuthUser,
     Path(track_id): Path<Uuid>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let value = crate::previews::create_preview(&state, &user, track_id).await?;
-    Ok(Json(value))
+) -> ApiResult<Json<crate::previews::routes::PreviewDto>> {
+    Ok(Json(
+        crate::previews::create_preview(&state, &user, track_id).await?,
+    ))
 }
 
 async fn require_track_exists(state: &AppState, track_id: Uuid) -> ApiResult<()> {

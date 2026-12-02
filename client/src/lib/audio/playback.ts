@@ -11,7 +11,8 @@ export function toQueueItem(track: Track): QueueItem {
     duration_ms: track.duration_ms ?? 0,
     source: 'track',
     audio_file_id: null,
-    preview_id: null
+    preview_id: null,
+    quality: track.best_quality ?? null
   };
 }
 
@@ -25,7 +26,8 @@ export function previewQueueItem(track: Track, preview: Preview): QueueItem {
     duration_ms: track.duration_ms ?? 0,
     source: 'preview',
     audio_file_id: preview.audio_file_id ?? null,
-    preview_id: preview.id
+    preview_id: preview.id,
+    quality: null
   };
 }
 

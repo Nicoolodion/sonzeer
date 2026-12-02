@@ -1,17 +1,23 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { openUrl } from '@tauri-apps/plugin-opener';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { useQueryClient } from '@tanstack/svelte-query';
   import { toast } from 'svelte-sonner';
 
   import { auth, core, profiles as profilesApi, spotify } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
-  import type { CacheStats, Diagnostics, Preferences, Profile } from '$lib/api/types';
+  import type {
+    CacheStats,
+    Diagnostics,
+    Preferences,
+    Profile,
+    SpotifyStatus
+  } from '$lib/api/types';
   import { formatBytes } from '$lib/audio/format';
   import { savePreferences, signOut, switchProfile } from '$lib/app';
   import { profile } from '$lib/stores/profile.svelte';
+  import { startSpotifyLink, watchSpotifyLink } from '$lib/spotify';
   import { ui } from '$lib/stores/ui.svelte';
   import Button from '$lib/components/primitives/Button.svelte';
 
@@ -32,7 +38,9 @@
   let diagnostics = $state<Diagnostics | null>(null);
   let servers = $state<Profile[]>([]);
   let sessions = $state<Array<Record<string, unknown>>>([]);
-  let spotifyStatus = $state<{ connected: boolean; display_name?: string | null } | null>(null);
+  let spotifyStatus = $state<SpotifyStatus | null>(null);
+  let spotifyManualLink = $state<string | null>(null);
+  let stopSpotifyWatch: (() => void) | null = null;
   let currentPassword = $state('');
   let newPassword = $state('');
   let busy = $state(false);
@@ -40,6 +48,8 @@
   onMount(() => {
     void load();
   });
+
+  onDestroy(() => stopSpotifyWatch?.());
 
   let loadedSection = '';
   $effect(() => {
@@ -109,31 +119,34 @@
 
   async function connectSpotify() {
     try {
-      const authorize = await spotify.authorize();
-      await openUrl(authorize.authorize_url);
-      toast.info('Complete Spotify linking in your browser');
-      const started = Date.now();
-      const timer = setInterval(async () => {
-        if (Date.now() - started > authorize.expires_in * 1000) {
-          clearInterval(timer);
-          return;
-        }
-        const status = await spotify.status().catch(() => null);
-        if (status?.connected) {
-          clearInterval(timer);
+      const authorize = await startSpotifyLink();
+      spotifyManualLink = authorize.opened ? null : authorize.authorize_url;
+      if (authorize.opened) toast.info('Complete Spotify linking in your browser');
+      stopSpotifyWatch?.();
+      stopSpotifyWatch = watchSpotifyLink(
+        authorize.expires_in,
+        (status) => {
           spotifyStatus = status;
+          spotifyManualLink = null;
           toast.success('Spotify connected');
-        }
-      }, 3000);
+        },
+        () => toast.error('Spotify linking timed out')
+      );
     } catch (error) {
       toast.error(errorMessage(error));
     }
   }
 
+  async function copySpotifyLink() {
+    if (!spotifyManualLink) return;
+    await navigator.clipboard.writeText(spotifyManualLink).catch(() => {});
+    toast.success('Link copied');
+  }
+
   async function disconnectSpotify() {
     try {
       await spotify.disconnect();
-      spotifyStatus = { connected: false };
+      spotifyStatus = await spotify.status().catch(() => null);
       toast.success('Spotify disconnected');
     } catch (error) {
       toast.error(errorMessage(error));
@@ -356,7 +369,14 @@
     {:else if section === 'spotify'}
       <h2 class="editorial">Spotify</h2>
       <div class="group">
-        {#if spotifyStatus?.connected}
+        {#if spotifyStatus?.configured === false}
+          <p class="hint">
+            Spotify is not configured on the server. Set
+            <code class="mono">SONZEER_SPOTIFY_CLIENT_ID</code> and
+            <code class="mono">SONZEER_SPOTIFY_CLIENT_SECRET</code> in the server environment and restart
+            it.
+          </p>
+        {:else if spotifyStatus?.linked}
           <p class="stat">
             Connected{spotifyStatus.display_name ? ` as ${spotifyStatus.display_name}` : ''}
           </p>
@@ -366,10 +386,22 @@
           </div>
         {:else}
           <p class="hint">
-            Link Spotify to import playlists and mirror changes. Sonzeer opens the browser and waits
-            for the server callback.
+            Link Spotify to choose which playlists to import and mirror changes. Sonzeer opens the
+            browser and waits for the server callback.
           </p>
           <Button onclick={connectSpotify}>Link Spotify</Button>
+          {#if spotifyManualLink}
+            <p class="hint">
+              Your browser did not open. Copy this link into a browser to finish linking:
+            </p>
+            <input readonly value={spotifyManualLink} />
+            <div class="row">
+              <Button variant="ghost" onclick={copySpotifyLink}>Copy link</Button>
+              <a class="hint" href={spotifyManualLink} target="_blank" rel="noreferrer"
+                >Try opening the link</a
+              >
+            </div>
+          {/if}
         {/if}
       </div>
     {:else if section === 'about'}
@@ -397,3 +429,211 @@
     {/if}
   </section>
 </div>
+
+<style>
+  .settings {
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    gap: 32px;
+    max-width: 920px;
+    margin: 0 auto;
+    padding-top: 22px;
+  }
+  .menu {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-self: start;
+    position: sticky;
+    top: 12px;
+  }
+  .eyebrow {
+    margin: 0 0 10px;
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .menu a {
+    padding: 9px 12px;
+    border-radius: 9px;
+    color: var(--text-muted);
+    font-size: 13.5px;
+    text-decoration: none;
+    transition: background var(--motion-fast) var(--ease-out-soft);
+  }
+  .menu a:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .menu a.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .panel-area {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+  }
+  .panel-area h2 {
+    margin: 0 0 2px;
+    font-size: 30px;
+    font-weight: 400;
+  }
+  .group {
+    display: grid;
+    gap: 12px;
+    padding: 18px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface-1);
+  }
+  .label {
+    margin: 0;
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .chip {
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .chip:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+  .chip.on {
+    background: var(--accent-soft);
+    border-color: transparent;
+    color: var(--accent);
+  }
+  .field {
+    display: grid;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .field select,
+  .group > input {
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  .field select:focus,
+  .group > input:focus {
+    border-color: var(--accent);
+  }
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .toggle input {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--accent);
+  }
+  .stat {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .stat strong {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .list .title {
+    margin: 0;
+    font-size: 13.5px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .list .sub,
+  .sub {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    color: var(--text-faint);
+    overflow-wrap: anywhere;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .badge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 9.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .hint {
+    margin: 0;
+    color: var(--text-faint);
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 760px) {
+    .settings {
+      grid-template-columns: 1fr;
+      gap: 18px;
+      padding-top: 8px;
+    }
+    .menu {
+      position: static;
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .eyebrow {
+      width: 100%;
+      margin-bottom: 4px;
+    }
+    .panel-area h2 {
+      font-size: 26px;
+    }
+  }
+</style>

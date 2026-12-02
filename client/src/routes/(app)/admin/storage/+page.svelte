@@ -6,8 +6,26 @@
   import { formatBytes } from '$lib/audio/format';
   import Button from '$lib/components/primitives/Button.svelte';
 
-  let storage = $state<Record<string, unknown>>({});
+  interface ScopeStat {
+    scope: string;
+    files: number;
+    bytes: number;
+  }
+
+  interface StorageInfo {
+    root?: string;
+    free_gb?: number;
+    minimum_free_gb?: number;
+    by_scope?: ScopeStat[];
+    covers?: { count?: number };
+  }
+
+  let storage = $state<StorageInfo>({});
   let busy = $state<string | null>(null);
+
+  const scopes = $derived(storage.by_scope ?? []);
+  const usedBytes = $derived(scopes.reduce((sum, scope) => sum + (scope.bytes ?? 0), 0));
+  const totalFiles = $derived(scopes.reduce((sum, scope) => sum + (scope.files ?? 0), 0));
 
   onMount(() => {
     void load();
@@ -15,7 +33,7 @@
 
   async function load() {
     try {
-      storage = await admin.storage();
+      storage = (await admin.storage()) as StorageInfo;
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -38,15 +56,44 @@
 <div class="page">
   <h1 class="editorial">Storage and maintenance</h1>
   <div class="cards">
-    {#each Object.entries(storage) as [key, value] (key)}
-      <div class="card">
-        <p class="label">{key.replaceAll('_', ' ')}</p>
-        <p class="value">
-          {typeof value === 'number' && key.includes('bytes') ? formatBytes(value) : String(value)}
-        </p>
-      </div>
-    {/each}
+    <div class="card">
+      <p class="label">Free space</p>
+      <p class="value">
+        {storage.free_gb != null ? `${storage.free_gb.toFixed(1)} GB` : '—'}
+      </p>
+    </div>
+    <div class="card">
+      <p class="label">Audio used</p>
+      <p class="value">{usedBytes > 0 ? formatBytes(usedBytes) : '—'}</p>
+    </div>
+    <div class="card">
+      <p class="label">Audio files</p>
+      <p class="value">{totalFiles}</p>
+    </div>
+    <div class="card">
+      <p class="label">Cover art</p>
+      <p class="value">{storage.covers?.count ?? 0}</p>
+    </div>
   </div>
+
+  {#if storage.root}
+    <p class="hint mono">Root: {storage.root}</p>
+  {/if}
+
+  {#if scopes.length > 0}
+    <div class="table">
+      <div class="thead">
+        <span>Scope</span><span>Files</span><span>Size</span>
+      </div>
+      {#each scopes as scope (scope.scope)}
+        <div class="tr">
+          <span>{scope.scope}</span>
+          <span>{scope.files}</span>
+          <span>{formatBytes(scope.bytes ?? 0)}</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
 
   <div class="group">
     <h2>Maintenance</h2>
@@ -123,6 +170,33 @@
     margin: 0;
     color: var(--text-faint);
     font-size: 12px;
+  }
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-wrap: anywhere;
+  }
+  .table {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .thead,
+  .tr {
+    display: grid;
+    grid-template-columns: 1fr 100px 140px;
+    gap: 10px;
+    padding: 9px 12px;
+  }
+  .thead {
+    background: var(--surface-2);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--text-faint);
+  }
+  .tr {
+    border-top: 1px solid var(--border);
+    font-size: 12.5px;
   }
   .row {
     display: flex;

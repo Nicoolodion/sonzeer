@@ -2,14 +2,15 @@
 
 pub mod routes;
 
-use chrono::{DateTime, Duration, Utc};
-use serde_json::{json, Value};
+use chrono::{Duration, Utc};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::auth::extractors::AuthUser;
 use crate::error::AppError;
 use crate::jobs::kinds::JobKind;
 use crate::jobs::queue;
+use crate::previews::routes::PreviewDto;
 use crate::state::AppState;
 
 pub async fn ttl_hours(state: &AppState) -> i64 {
@@ -27,7 +28,7 @@ pub async fn create_preview(
     state: &AppState,
     user: &AuthUser,
     track_id: Uuid,
-) -> Result<Value, AppError> {
+) -> Result<PreviewDto, AppError> {
     let track_exists: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tracks WHERE id = $1)")
             .bind(track_id)
@@ -41,11 +42,9 @@ pub async fn create_preview(
     #[derive(sqlx::FromRow)]
     struct Existing {
         id: Uuid,
-        audio_file_id: Option<Uuid>,
-        expires_at: DateTime<Utc>,
     }
     if let Some(existing) = sqlx::query_as::<_, Existing>(
-        "SELECT id, audio_file_id, expires_at FROM previews
+        "SELECT id FROM previews
          WHERE user_id = $1 AND track_id = $2 AND promoted_at IS NULL
            AND expires_at > now()
          ORDER BY created_at DESC LIMIT 1",
@@ -55,12 +54,7 @@ pub async fn create_preview(
     .fetch_optional(&state.db)
     .await?
     {
-        return Ok(json!({
-            "preview_id": existing.id,
-            "track_id": track_id,
-            "status": if existing.audio_file_id.is_some() { "ready" } else { "queued" },
-            "expires_at": existing.expires_at,
-        }));
+        return crate::previews::routes::preview_dto(state, user.id, existing.id).await;
     }
 
     let limit_key = format!("previews:{}", user.id);
@@ -122,9 +116,8 @@ pub async fn create_preview(
     .execute(&state.db)
     .await?;
 
-    let mut job_id = None;
     if existing_audio.is_none() {
-        let job = queue::enqueue(
+        queue::enqueue(
             &state.db,
             JobKind::FetchPreview,
             Some(user.id),
@@ -132,14 +125,7 @@ pub async fn create_preview(
             None,
         )
         .await?;
-        job_id = Some(job.id);
     }
 
-    Ok(json!({
-        "preview_id": preview_id,
-        "track_id": track_id,
-        "status": if existing_audio.is_some() { "ready" } else { "queued" },
-        "expires_at": expires_at,
-        "job_id": job_id,
-    }))
+    crate::previews::routes::preview_dto(state, user.id, preview_id).await
 }

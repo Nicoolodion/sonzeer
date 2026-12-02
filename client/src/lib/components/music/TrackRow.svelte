@@ -37,10 +37,33 @@
     }
   });
   let menuOpen = $state(false);
+  let menuStyle = $state('');
   let busy = $state(false);
 
   const isCurrent = $derived(player.item?.track_id === track.id);
   const isPlaying = $derived(isCurrent && player.playing);
+
+  function toggleMenu(event: MouseEvent) {
+    if (menuOpen) {
+      menuOpen = false;
+      return;
+    }
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const width = 184;
+    const height = 124;
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
+    const top =
+      rect.bottom + height + 8 > window.innerHeight
+        ? Math.max(8, rect.top - height - 6)
+        : rect.bottom + 6;
+    menuStyle = `left:${left}px; top:${top}px; width:${width}px`;
+    menuOpen = true;
+  }
+
+  function onRowDoubleClick(event: MouseEvent) {
+    if ((event.target as HTMLElement).closest('button')) return;
+    void playTracks(tracks, index).catch((error) => toast.error(errorMessage(error)));
+  }
 
   async function togglePlay() {
     if (isCurrent) {
@@ -86,8 +109,10 @@
 <div
   class="row"
   class:current={isCurrent}
+  class:menu-open={menuOpen}
   role="group"
   aria-label={`${track.title} by ${track.artist ?? 'unknown'}`}
+  ondblclick={onRowDoubleClick}
 >
   <button
     class="index"
@@ -136,27 +161,30 @@
   </button>
 
   <div class="menu-wrap">
-    <button class="more" onclick={() => (menuOpen = !menuOpen)} aria-label="More actions">
+    <button class="more" onclick={toggleMenu} aria-label="More actions">
       <MoreHorizontal size={16} />
     </button>
-    {#if menuOpen}
-      <div class="menu panel" role="menu">
-        <button role="menuitem" onclick={queue}>Add to queue</button>
-        <button
-          role="menuitem"
-          onclick={async () => {
-            try {
-              await playTracks([track], 0);
-              menuOpen = false;
-            } catch (error) {
-              toast.error(errorMessage(error));
-            }
-          }}>Play now</button
-        >
-        {#if contextLabel}<p class="menu-label">{contextLabel}</p>{/if}
-      </div>
-    {/if}
   </div>
+
+  {#if menuOpen}
+    <button class="menu-backdrop" aria-label="Close menu" onclick={() => (menuOpen = false)}
+    ></button>
+    <div class="menu panel" role="menu" style={menuStyle}>
+      <button role="menuitem" onclick={queue}>Add to queue</button>
+      <button
+        role="menuitem"
+        onclick={async () => {
+          try {
+            await playTracks([track], 0);
+            menuOpen = false;
+          } catch (error) {
+            toast.error(errorMessage(error));
+          }
+        }}>Play now</button
+      >
+      {#if contextLabel}<p class="menu-label">{contextLabel}</p>{/if}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -170,6 +198,11 @@
     content-visibility: auto;
     contain-intrinsic-size: 52px;
     transition: background var(--motion-fast) var(--ease-out-soft);
+  }
+  /* Paint containment on an open row would clip its fixed menu. */
+  .row.menu-open {
+    content-visibility: visible;
+    contain: none;
   }
   .row:hover,
   .row.current {
@@ -274,15 +307,23 @@
   .menu-wrap {
     position: relative;
   }
+  .menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: default;
+  }
   .menu {
-    position: absolute;
-    right: 0;
-    top: 34px;
-    z-index: 30;
+    position: fixed;
+    z-index: 60;
     min-width: 170px;
     border-radius: 12px;
     padding: 6px;
-    box-shadow: var(--shadow-1);
+    background: var(--surface-2);
+    box-shadow: var(--shadow-2);
     display: grid;
   }
   .menu button {

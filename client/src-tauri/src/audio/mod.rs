@@ -377,23 +377,10 @@ impl PlayerManager {
         let Some(base_url) = base_url else {
             return Err(ApiError::not_authenticated("No active profile"));
         };
-        let url = match item.source {
-            TrackSource::Preview => {
-                let preview_id = item.preview_id.clone().ok_or_else(|| {
-                    ApiError::new(400, "preview_missing", "Preview missing", "No preview id")
-                })?;
-                format!("{base_url}/api/v1/previews/{preview_id}/stream")
-            }
-            TrackSource::Track => {
-                format!(
-                    "{base_url}/api/v1/tracks/{}/stream?quality={quality}",
-                    item.track_id
-                )
-            }
-        };
+        let url = item_stream_url(&item, &quality, &base_url)?;
         controller
             .send(EngineCommand::Load(LoadRequest {
-                url,
+                url: url.clone(),
                 title: item.title.clone(),
                 artist: item.artist.clone(),
                 album: item.album.clone(),
@@ -418,7 +405,42 @@ impl PlayerManager {
         );
         self.emit_queue(app);
         self.emit_state(app);
+        self.preload_upcoming(&url, 2);
         Ok(())
+    }
+
+    /// Warm the next tracks in play order so skipping starts from memory.
+    fn preload_upcoming(&self, current_url: &str, count: usize) {
+        let (controller, urls) = {
+            let runtime = self.inner.lock();
+            let Some(controller) = runtime.controller.clone() else {
+                return;
+            };
+            let Some(base_url) = runtime.base_url.clone() else {
+                return;
+            };
+            let mut urls: Vec<String> = Vec::new();
+            let order = runtime.queue.order();
+            let start = runtime.queue.position().saturating_add(1);
+            for index in order.iter().skip(start) {
+                let Some(item) = runtime.queue.items().get(*index) else {
+                    continue;
+                };
+                let Ok(url) = item_stream_url(item, &runtime.quality, &base_url) else {
+                    continue;
+                };
+                if url != current_url && !urls.contains(&url) {
+                    urls.push(url);
+                    if urls.len() >= count {
+                        break;
+                    }
+                }
+            }
+            (controller, urls)
+        };
+        for url in urls {
+            let _ = controller.send(EngineCommand::Preload(url));
+        }
     }
 
     fn on_engine_event(&self, app: &AppHandle, generation: u64, event: EngineEvent) {
@@ -554,6 +576,21 @@ impl PlayerManager {
                 "buffered_ms": 0,
             }),
         );
+    }
+}
+
+fn item_stream_url(item: &QueueItem, quality: &str, base_url: &str) -> Result<String, ApiError> {
+    match item.source {
+        TrackSource::Preview => {
+            let preview_id = item.preview_id.clone().ok_or_else(|| {
+                ApiError::new(400, "preview_missing", "Preview missing", "No preview id")
+            })?;
+            Ok(format!("{base_url}/api/v1/previews/{preview_id}/stream"))
+        }
+        TrackSource::Track => Ok(format!(
+            "{base_url}/api/v1/tracks/{}/stream?quality={quality}",
+            item.track_id
+        )),
     }
 }
 

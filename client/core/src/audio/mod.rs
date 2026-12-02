@@ -8,6 +8,7 @@
 pub mod decoder;
 pub mod media;
 pub mod output;
+pub mod preload;
 pub mod resample;
 pub mod source;
 
@@ -20,8 +21,16 @@ use crate::auth::AuthManager;
 use decoder::AudioDecoder;
 pub use media::{MediaCommand, MediaControls, MediaMetadata, NullMediaControls, PlaybackStatus};
 use output::AudioOutput;
+use preload::{PreloadCache, Preloaded};
 use resample::ChannelResampler;
 use source::HttpRangeSource;
+
+/// Smaller chunks make the first audible sample arrive sooner; the window is
+/// still large enough to keep the decoder ahead.
+const STREAM_CHUNK_SIZE: u64 = 256 * 1024;
+const STREAM_WINDOW_CHUNKS: usize = 32;
+/// Prefix fetched for the next queue item while the current one plays.
+pub const PRELOAD_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct LoadRequest {
@@ -39,6 +48,9 @@ pub struct LoadRequest {
 #[derive(Debug, Clone)]
 pub enum EngineCommand {
     Load(LoadRequest),
+    /// Fetch the first megabytes of a stream in the background so a later
+    /// `Load` can start decoding from memory.
+    Preload(String),
     Play,
     Pause,
     Toggle,
@@ -152,6 +164,7 @@ struct Engine {
     decoded_ms: u64,
     duration_ms: Option<u64>,
     last_emit: Instant,
+    preloads: PreloadCache,
 }
 
 impl Engine {
@@ -176,6 +189,7 @@ impl Engine {
             decoded_ms: 0,
             duration_ms: None,
             last_emit: Instant::now(),
+            preloads: PreloadCache::new(),
         }
     }
 
@@ -200,6 +214,7 @@ impl Engine {
     fn handle(&mut self, command: EngineCommand) {
         match command {
             EngineCommand::Load(request) => self.load(request),
+            EngineCommand::Preload(url) => self.preload(url),
             EngineCommand::Play => self.play(),
             EngineCommand::Pause => self.pause(),
             EngineCommand::Toggle => {
@@ -232,12 +247,14 @@ impl Engine {
         self.buffering = false;
         self.duration_ms = request.duration_ms;
 
+        let preloaded = self.preloads.take(&request.url);
         let source = HttpRangeSource::new(
             self.client.clone(),
             self.auth.clone(),
             request.url,
-            1024 * 1024,
-            16,
+            STREAM_CHUNK_SIZE,
+            STREAM_WINDOW_CHUNKS,
+            preloaded,
         );
         let mut decoder = match AudioDecoder::open(Box::new(source)) {
             Ok(decoder) => decoder,
@@ -308,6 +325,43 @@ impl Engine {
             duration_ms: self.duration_ms,
             buffered_ms: 0,
         });
+    }
+
+    /// Fetch a stream prefix on a worker thread. Failures are silent: the next
+    /// `Load` simply fetches from the network as before.
+    fn preload(&self, url: String) {
+        if self.preloads.contains(&url) {
+            return;
+        }
+        let cache = self.preloads.clone();
+        let client = self.client.clone();
+        let auth = self.auth.clone();
+        let result = std::thread::Builder::new()
+            .name("sonzeer-preload".to_string())
+            .spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                runtime.block_on(async move {
+                    if let Some((bytes, total)) =
+                        source::fetch_prefix(&client, &auth, &url, PRELOAD_BYTES).await
+                    {
+                        cache.insert(
+                            url,
+                            Preloaded {
+                                bytes: Arc::new(bytes),
+                                total,
+                            },
+                        );
+                    }
+                });
+            });
+        if let Err(error) = result {
+            tracing::debug!(%error, "cannot start stream preload worker");
+        }
     }
 
     fn play(&mut self) {

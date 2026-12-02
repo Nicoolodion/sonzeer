@@ -17,37 +17,58 @@
     enabled: !!profileId
   }));
 
+  function num(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  }
+
+  function record(value: unknown): Record<string, unknown> {
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  }
+
   const cards = $derived.by(() => {
-    const data = (stats.data ?? {}) as Record<string, unknown>;
+    const data = record(stats.data);
+    const users = record(data.users);
+    const catalog = record(data.catalog);
+    const audio = record(data.audio);
+    const queue = record(data.queue);
+    const queueDepth = Object.values(queue).reduce<number>(
+      (sum, value) => sum + (num(value) ?? 0),
+      0
+    );
+    const ready = num(audio.ready);
+    const lossless = num(audio.lossless);
+    const coverage = ready && lossless !== null ? `${Math.round((lossless / ready) * 100)}%` : '—';
     return [
-      { label: 'Users', value: data.users ?? data.user_count ?? '—' },
-      { label: 'Tracks', value: data.tracks ?? data.track_count ?? '—' },
-      { label: 'Audio files', value: data.audio_files ?? data.audio_file_count ?? '—' },
-      { label: 'Queue depth', value: data.queue_depth ?? '—' },
-      { label: 'Lossless coverage', value: data.lossless_coverage ?? '—' },
-      { label: 'Job success rate', value: data.job_success_rate ?? '—' }
+      {
+        label: 'Users',
+        value: users.total !== undefined ? `${users.total} (${users.active ?? 0} active)` : '—'
+      },
+      { label: 'Tracks', value: num(catalog.tracks) ?? '—' },
+      { label: 'Audio files', value: ready ?? '—' },
+      { label: 'Queue depth', value: queueDepth },
+      { label: 'Lossless coverage', value: coverage },
+      { label: 'Active previews', value: num(data.previews_active) ?? '—' }
     ];
   });
 
   const storageCards = $derived.by(() => {
-    const data = (storage.data ?? {}) as Record<string, unknown>;
+    const data = record(storage.data);
+    const scopes = Array.isArray(data.by_scope) ? data.by_scope.map(record) : [];
+    const used = scopes.reduce((sum, scope) => sum + (num(scope.bytes) ?? 0), 0);
+    const library = scopes
+      .filter((scope) => scope.scope === 'library')
+      .reduce((sum, scope) => sum + (num(scope.bytes) ?? 0), 0);
+    const previews = scopes
+      .filter((scope) => scope.scope === 'preview')
+      .reduce((sum, scope) => sum + (num(scope.bytes) ?? 0), 0);
+    const freeGb = num(data.free_gb);
     return [
-      {
-        label: 'Used',
-        value: typeof data.used_bytes === 'number' ? formatBytes(data.used_bytes) : '—'
-      },
-      {
-        label: 'Free',
-        value: typeof data.free_bytes === 'number' ? formatBytes(data.free_bytes) : '—'
-      },
-      {
-        label: 'Library',
-        value: typeof data.library_bytes === 'number' ? formatBytes(data.library_bytes) : '—'
-      },
-      {
-        label: 'Previews',
-        value: typeof data.preview_bytes === 'number' ? formatBytes(data.preview_bytes) : '—'
-      }
+      { label: 'Used', value: used > 0 ? formatBytes(used) : '—' },
+      { label: 'Free', value: freeGb !== null ? `${freeGb.toFixed(1)} GB` : '—' },
+      { label: 'Library', value: library > 0 ? formatBytes(library) : '—' },
+      { label: 'Previews', value: previews > 0 ? formatBytes(previews) : '—' }
     ];
   });
 </script>

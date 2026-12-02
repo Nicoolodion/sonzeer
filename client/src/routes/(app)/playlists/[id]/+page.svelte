@@ -1,7 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { createQuery, useQueryClient } from '@tanstack/svelte-query';
-  import { openUrl } from '@tauri-apps/plugin-opener';
   import { ArrowDown, ArrowUp, Check, Play, Plus, RefreshCw, Shuffle, X } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
@@ -12,6 +11,7 @@
   import { formatDuration, formatLongDuration, relativeTime } from '$lib/audio/format';
   import { playTracks } from '$lib/audio/playback';
   import { profile } from '$lib/stores/profile.svelte';
+  import { startSpotifyLink, watchSpotifyLink } from '$lib/spotify';
   import { savePreferences } from '$lib/app';
   import Cover from '$lib/components/music/Cover.svelte';
   import Spinner from '$lib/components/primitives/Spinner.svelte';
@@ -26,7 +26,14 @@
   }));
   const tracksQuery = createQuery(() => ({
     ...queries.playlistTracks(profileId, playlistId),
-    enabled: !!playlistId
+    enabled: !!playlistId,
+    // A freshly imported Spotify playlist is filled by a background job; poll
+    // until its first tracks land instead of showing a stale empty list.
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return false;
+      return detail.data?.source === 'spotify' && data.items.length === 0 ? 4000 : false;
+    }
   }));
   const spotifyStatus = createQuery(() => ({
     queryKey: ['spotify-status', profileId],
@@ -42,6 +49,8 @@
   let selected = $state<Set<string>>(new Set());
   let searching = $state(false);
   let reordering = $state(false);
+  let spotifyFallbackLink = $state<string | null>(null);
+  let cancelSpotifyWatch: (() => void) | null = null;
 
   $effect(() => {
     if (tracksQuery.data) {
@@ -172,37 +181,32 @@
     }
   }
 
-  let polling = false;
   async function connectSpotify() {
     try {
-      const authorize = await spotify.authorize();
-      await openUrl(authorize.authorize_url);
-      if (polling) return;
-      polling = true;
-      toast.info('Finish linking in your browser. Sonzeer is watching for it.');
-      const started = Date.now();
-      const timer = setInterval(async () => {
-        if (Date.now() - started > authorize.expires_in * 1000) {
-          clearInterval(timer);
-          polling = false;
-          toast.error('Spotify linking timed out');
-          return;
-        }
-        try {
-          const status = await spotify.status();
-          if (status.connected) {
-            clearInterval(timer);
-            polling = false;
-            toast.success('Spotify connected');
-            void spotifyStatus.refetch();
-          }
-        } catch {
-          // keep polling
-        }
-      }, 3000);
+      const authorize = await startSpotifyLink();
+      spotifyFallbackLink = authorize.opened ? null : authorize.authorize_url;
+      if (authorize.opened) {
+        toast.info('Finish linking in your browser. Sonzeer is watching for it.');
+      }
+      cancelSpotifyWatch?.();
+      cancelSpotifyWatch = watchSpotifyLink(
+        authorize.expires_in,
+        () => {
+          void spotifyStatus.refetch();
+          spotifyFallbackLink = null;
+          toast.success('Spotify connected');
+        },
+        () => toast.error('Spotify linking timed out')
+      );
     } catch (error) {
       toast.error(errorMessage(error));
     }
+  }
+
+  async function copySpotifyLink() {
+    if (!spotifyFallbackLink) return;
+    await navigator.clipboard.writeText(spotifyFallbackLink).catch(() => {});
+    toast.success('Link copied');
   }
 </script>
 
@@ -247,7 +251,7 @@
         </div>
 
         <div class="spotify">
-          {#if spotifyStatus.data?.connected}
+          {#if spotifyStatus.data?.linked}
             <span class="pill on"><Check size={12} /> Spotify linked</span>
             <a class="link" href="/settings/spotify">Manage sync</a>
           {:else}

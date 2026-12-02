@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { createQuery } from '@tanstack/svelte-query';
+  import { createQuery, useQueryClient } from '@tanstack/svelte-query';
+  import { goto } from '$app/navigation';
   import { toast } from 'svelte-sonner';
 
   import { library as libraryApi } from '$lib/api/client';
@@ -11,10 +12,13 @@
   import EmptyState from '$lib/components/primitives/EmptyState.svelte';
   import Spinner from '$lib/components/primitives/Spinner.svelte';
   import Cover from '$lib/components/music/Cover.svelte';
+  import SpotifyImportDialog from '$lib/components/spotify/SpotifyImportDialog.svelte';
   import { profile } from '$lib/stores/profile.svelte';
 
   const profileId = $derived(profile.profile?.id ?? '');
   const enabled = $derived(!!profile.profile?.id);
+  const queryClient = useQueryClient();
+  let importDialog = $state<{ open: () => void } | null>(null);
 
   let tab = $state<'songs' | 'albums' | 'artists'>('songs');
   let sort = $state<'added_at' | 'title' | 'artist'>('added_at');
@@ -73,6 +77,13 @@
     return [...seen.values()];
   });
 
+  async function onSpotifyImported(playlistIds: string[]) {
+    await queryClient.invalidateQueries({ queryKey: ['library', profileId] });
+    await queryClient.invalidateQueries({ queryKey: ['playlists', profileId] });
+    if (playlistIds.length === 1) await goto(`/playlists/${playlistIds[0]}`);
+    else await goto('/playlists');
+  }
+
   async function loadMore() {
     const cursor = extraCursor ?? songs.data?.next_cursor ?? null;
     if (!cursor) return;
@@ -95,10 +106,13 @@
       <p class="eyebrow">Your collection</p>
       <h1 class="editorial">Library</h1>
     </div>
-    <div class="tabs">
-      <button class:active={tab === 'songs'} onclick={() => (tab = 'songs')}>Songs</button>
-      <button class:active={tab === 'albums'} onclick={() => (tab = 'albums')}>Albums</button>
-      <button class:active={tab === 'artists'} onclick={() => (tab = 'artists')}>Artists</button>
+    <div class="head-actions">
+      <button class="import" onclick={() => importDialog?.open()}>Import from Spotify</button>
+      <div class="tabs">
+        <button class:active={tab === 'songs'} onclick={() => (tab = 'songs')}>Songs</button>
+        <button class:active={tab === 'albums'} onclick={() => (tab = 'albums')}>Albums</button>
+        <button class:active={tab === 'artists'} onclick={() => (tab = 'artists')}>Artists</button>
+      </div>
     </div>
   </header>
 
@@ -153,6 +167,8 @@
   {/if}
 </div>
 
+<SpotifyImportDialog bind:this={importDialog} onimported={onSpotifyImported} />
+
 <style>
   .page {
     max-width: 1100px;
@@ -177,6 +193,26 @@
   h1 {
     margin: 0;
     font-size: clamp(32px, 5vw, 46px);
+  }
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .import {
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .import:hover {
+    color: var(--accent);
+    border-color: var(--border-strong);
   }
   .tabs {
     display: flex;

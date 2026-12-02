@@ -74,8 +74,9 @@
   async function reset(user: AdminUser) {
     try {
       const result = await admin.resetPassword(user.id);
-      await navigator.clipboard.writeText(result.password).catch(() => {});
-      toast.success(`Temporary password: ${result.password} (copied)`);
+      const password = result.temporary_password ?? result.password ?? '';
+      await navigator.clipboard.writeText(password).catch(() => {});
+      toast.success(`Temporary password: ${password} (copied)`);
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -127,13 +128,7 @@
             <p class="sub">@{user.username} {user.email ? `· ${user.email}` : ''}</p>
           </div>
           <div>
-            <select
-              value={user.role}
-              onchange={(event) => patch(user, { role: (event.target as HTMLSelectElement).value })}
-            >
-              <option value="user">user</option>
-              <option value="admin">admin</option>
-            </select>
+            <span class="role" class:admin={user.role === 'admin'}>{user.role}</span>
           </div>
           <div>
             <button
@@ -242,6 +237,19 @@
     margin: 2px 0 0;
     color: var(--text-faint);
     font-size: 11.5px;
+  }
+  .role {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+  .role.admin {
+    color: var(--accent);
+    border-color: color-mix(in oklab, var(--accent) 40%, transparent);
+    background: var(--accent-soft);
   }
   .toggle {
     border: 1px solid var(--border);

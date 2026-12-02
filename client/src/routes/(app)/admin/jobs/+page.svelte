@@ -68,8 +68,11 @@
         <div class="tr">
           <span class="mono">{job.kind}</span>
           <span class="state {job.status}">{job.status}</span>
-          <span>{job.phase ?? '—'}</span>
-          <span class="msg">{job.message ?? job.error ?? ''}</span>
+          <span
+            >{job.phase ??
+              (job.attempts != null ? `${job.attempts}/${job.max_attempts ?? '?'}` : '—')}</span
+          >
+          <span class="msg">{job.message ?? job.error ?? job.last_error ?? ''}</span>
           <span class="hint">{relativeTime(job.created_at)}</span>
         </div>
       {:else}

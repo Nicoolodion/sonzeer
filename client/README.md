@@ -60,8 +60,9 @@ Tauri crate against the installed Rust dependencies (it skips native probing).
   a loser of the race reuses the winner's token. This matters because the
   server revokes the whole token family on reuse.
 - **Secrets live in the OS keyring** under `profile:{id}:refresh_token` and
-  `profile:{id}:instance_password`. There is no plaintext fallback; if the
-  keyring is unavailable the session stays in memory only.
+  `profile:{id}:instance_password`. If no keyring daemon is available, refresh
+  tokens fall back to an atomic, mode-0600 `secrets.json` in the app config
+  directory; the optional instance password is never written to disk.
 - **Covers are fetched by Rust** (authenticated endpoints), resized, hashed and
   served to the webview through Tauri's asset protocol. The CSP allows only
   `asset:` and `http(s)://asset.localhost`.

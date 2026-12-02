@@ -30,6 +30,7 @@
   });
   let debounced = $state('');
   let previews = $state<Record<string, Preview>>({});
+  let saved = $state<Record<string, boolean>>({});
   let busy = $state<Record<string, boolean>>({});
   let playlistDialog = $state<HTMLDialogElement | null>(null);
   let pendingTrack = $state<Track | null>(null);
@@ -67,6 +68,17 @@
 
   async function startPreview(candidate: RemoteTrack) {
     const key = `${candidate.artist}::${candidate.title}`;
+    const active = player.item;
+    // The same preview is already loaded: toggle instead of restarting it.
+    if (
+      active &&
+      active.source === 'preview' &&
+      active.title === candidate.title &&
+      active.artist === candidate.artist
+    ) {
+      await playerApi.toggle().catch((error) => toast.error(errorMessage(error)));
+      return;
+    }
     busy = { ...busy, [key]: true };
     try {
       const track = await catalog.resolve(candidate);
@@ -129,8 +141,10 @@
     try {
       const track = await catalog.resolve(candidate);
       await catalog.save(track.id);
+      saved = { ...saved, [key]: true };
       toast.success('Saved to your library');
       void queryClient.invalidateQueries({ queryKey: ['library', profileId] });
+      void queryClient.invalidateQueries({ queryKey: qk.search(profileId, debounced) });
     } catch (error) {
       toast.error(errorMessage(error));
     } finally {
@@ -253,10 +267,19 @@
             </div>
             <div class="actions">
               {#if busy[key]}<Spinner size={15} />{:else}
-                <button class="chip" onclick={() => startPreview(candidate)}>Preview</button>
-                <button class="chip" onclick={() => save(candidate)}>Save</button>
-                <button class="chip" onclick={() => openAdd(candidate)}
-                  ><Plus size={12} /> Playlist</button
+                <button class="chip" onclick={() => startPreview(candidate)}>Play preview</button>
+                <button
+                  class="chip"
+                  disabled={saved[key]}
+                  title="Add this track to your library"
+                  onclick={() => save(candidate)}
+                >
+                  {saved[key] ? 'In library' : 'Save to library'}
+                </button>
+                <button
+                  class="chip"
+                  title="Add this track to a playlist"
+                  onclick={() => openAdd(candidate)}><Plus size={12} /> Add to playlist</button
                 >
               {/if}
             </div>
@@ -416,6 +439,12 @@
   .chip:hover {
     color: var(--accent);
     border-color: var(--border-strong);
+  }
+  .chip:disabled {
+    color: var(--success);
+    border-color: color-mix(in oklab, var(--success) 35%, transparent);
+    cursor: default;
+    opacity: 0.85;
   }
   .hint {
     color: var(--text-faint);

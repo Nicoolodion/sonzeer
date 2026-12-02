@@ -50,10 +50,11 @@ impl AppState {
             ApiError::new(0, "prefs_error", "Cannot read preferences", e.to_string())
         })?;
         let covers = Arc::new(CoverCache::new(dirs.covers_dir(), prefs.cover_cache_bytes));
+        let secure = secure::build(&dirs.config);
         Ok(Self {
             dirs,
             http,
-            secure: secure::build(),
+            secure,
             profiles: Mutex::new(profiles),
             prefs: Mutex::new(prefs),
             covers,

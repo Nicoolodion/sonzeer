@@ -20,7 +20,7 @@
   import { library, player as playerApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
   import { qk } from '$lib/api/queries';
-  import { formatDuration } from '$lib/audio/format';
+  import { formatDuration, qualityLabel } from '$lib/audio/format';
   import { profile } from '$lib/stores/profile.svelte';
   import { player } from '$lib/stores/player.svelte';
   import { ui } from '$lib/stores/ui.svelte';
@@ -121,7 +121,11 @@
       </button>
       <div class="meta">
         <p class="title">{item.title}</p>
-        <p class="sub">{item.artist || 'Unknown artist'}</p>
+        <p class="sub">
+          {item.artist || 'Unknown artist'}
+          {#if item.quality}<span class="quality">{qualityLabel(item.quality)}</span
+            >{:else if item.source === 'preview'}<span class="quality">preview</span>{/if}
+        </p>
       </div>
       <button
         class="icon heart"
@@ -269,6 +273,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .quality {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    font-size: 9.5px;
+    letter-spacing: 0.03em;
+    color: var(--text-faint);
+    vertical-align: 1px;
   }
   .transport {
     display: grid;
