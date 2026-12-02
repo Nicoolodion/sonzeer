@@ -216,6 +216,16 @@ jobs:
       # The hosted runner already has the Android SDK. Do not use
       # android-actions/setup-android: its default package list still contains
       # the removed `tools` package and fails before the build starts.
+      # The hosted runner's Android image is large; the emulator and system
+      # images are not needed to assemble an APK.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk/emulator
+          sudo rm -rf /usr/local/lib/android/sdk/system-images
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/share/boost
+
       - name: Android NDK
         id: setup-ndk
         uses: nttld/setup-ndk@v1
@@ -246,7 +256,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          # One ABI keeps the hosted runner inside its disk quota; the APK
+          # targets 64-bit ARM devices.
+          targets: aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -262,10 +274,10 @@ jobs:
       - name: Build APK
         run: |
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            pnpm tauri android build --apk --ci
+            pnpm tauri android build --apk --ci --target aarch64
           else
             echo "No Android keystore configured; building a debug APK."
-            pnpm tauri android build --apk --debug --ci
+            pnpm tauri android build --apk --debug --ci --target aarch64
           fi
         env:
           NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
