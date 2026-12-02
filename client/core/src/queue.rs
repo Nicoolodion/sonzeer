@@ -44,6 +44,10 @@ pub struct QueueItem {
     /// Quality label of the best variant for this track (e.g. "flac-24/96").
     #[serde(default)]
     pub quality: Option<String>,
+    /// Whether the user has favorited this track. Kept on the queue item so
+    /// every player surface can render the heart correctly without refetching.
+    #[serde(default)]
+    pub is_favorite: bool,
 }
 
 impl QueueItem {
@@ -59,6 +63,7 @@ impl QueueItem {
             audio_file_id: None,
             preview_id: None,
             quality: None,
+            is_favorite: false,
         }
     }
 }

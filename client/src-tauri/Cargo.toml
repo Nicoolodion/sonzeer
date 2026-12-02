@@ -1,6 +1,6 @@
 [package]
 name = "sonzeer-client"
-version = "0.1.3"
+version = "0.2.0"
 description = "Sonzeer desktop and Android client"
 authors = ["Sonzeer"]
 edition = "2021"

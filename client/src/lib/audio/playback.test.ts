@@ -32,6 +32,13 @@ describe('queue mapping', () => {
     expect(item.track_id).toBe('t1');
     expect(item.duration_ms).toBe(190_200);
     expect(item.preview_id).toBeNull();
+    expect(item.is_favorite).toBe(false);
+    expect(item.quality).toBe('cd_lossless');
+  });
+
+  it('carries the favorite flag into the queue item', () => {
+    const item = toQueueItem({ ...track, is_favorite: true });
+    expect(item.is_favorite).toBe(true);
   });
 
   it('maps a preview and keeps its id', () => {

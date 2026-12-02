@@ -145,6 +145,19 @@ pub async fn retry_job(
     .bind(job_id)
     .execute(&state.db)
     .await?;
+    crate::jobs::events::emit(
+        &state.db,
+        job_id,
+        job.user_id,
+        &job.kind,
+        "queued",
+        Some("queued"),
+        None,
+        "retry requested",
+        serde_json::json!({}),
+    )
+    .await
+    .ok();
     Ok(Json(serde_json::json!({"requeued": true})))
 }
 

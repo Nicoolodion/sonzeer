@@ -219,6 +219,26 @@ pub async fn list_tracks(
     Ok(rows.iter().map(TrackRow::dto).collect())
 }
 
+/// Fetch several tracks at once, preserving the caller's ability to restore
+/// its own order. Used by lists (playlists, queues) that would otherwise run
+/// one query per track.
+pub async fn get_tracks_by_ids(
+    state: &AppState,
+    user_id: Uuid,
+    track_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, TrackDto>, AppError> {
+    if track_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let sql = format!("{TRACK_SELECT} WHERE t.id = ANY($2)");
+    let rows = sqlx::query_as::<_, TrackRow>(&sql)
+        .bind(user_id)
+        .bind(track_ids)
+        .fetch_all(&state.db)
+        .await?;
+    Ok(rows.into_iter().map(|row| (row.id, row.dto())).collect())
+}
+
 pub async fn get_track(
     state: &AppState,
     user_id: Uuid,

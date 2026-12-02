@@ -71,6 +71,12 @@ class PlayerStore {
     this.repeat = payload.repeat;
   }
 
+  setFavorite(trackId: string, favorite: boolean): void {
+    this.queue = this.queue.map((item) =>
+      item.track_id === trackId ? { ...item, is_favorite: favorite } : item
+    );
+  }
+
   fail(message: string | null): void {
     this.error = message;
   }

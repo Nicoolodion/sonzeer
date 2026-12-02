@@ -305,9 +305,11 @@ pub async fn list_tracks(
     .bind(playlist_id)
     .fetch_all(&state.db)
     .await?;
+    let track_ids: Vec<Uuid> = ids.iter().map(|row| row.track_id).collect();
+    let tracks = search::get_tracks_by_ids(&state, user.id, &track_ids).await?;
     let mut items = Vec::new();
     for row in ids {
-        if let Some(track) = search::get_track(&state, user.id, row.track_id).await? {
+        if let Some(track) = tracks.get(&row.track_id).cloned() {
             items.push(PlaylistTrackDto {
                 id: row.track_id,
                 position: row.position,

@@ -287,6 +287,7 @@ export interface QueueItem {
   audio_file_id?: string | null;
   preview_id?: string | null;
   quality?: string | null;
+  is_favorite: boolean;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';

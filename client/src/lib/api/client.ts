@@ -226,9 +226,9 @@ export const playlists = {
       etag,
       trackIds
     }),
-  fetch: (id: string) => post<{ queued: number }>(`/api/v1/playlists/${id}/fetch`),
+  fetch: (id: string) => post<{ jobs: string[]; status: string }>(`/api/v1/playlists/${id}/fetch`),
   recheckLossless: (id: string) =>
-    post<{ queued: number }>(`/api/v1/playlists/${id}/recheck-lossless`),
+    post<{ jobs: string[]; status: string }>(`/api/v1/playlists/${id}/recheck-lossless`),
   syncIssues: (id: string) => get<ListResponse<unknown>>(`/api/v1/playlists/${id}/sync-issues`),
   sync: (id: string) => post<unknown>(`/api/v1/playlists/${id}/sync`),
   syncSpotify: (id: string, direction: 'push' | 'pull') =>

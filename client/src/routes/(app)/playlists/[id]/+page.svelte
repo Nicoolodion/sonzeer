@@ -1,19 +1,36 @@
 <script lang="ts">
   import { page } from '$app/state';
+  import { goto } from '$app/navigation';
   import { createQuery, useQueryClient } from '@tanstack/svelte-query';
-  import { ArrowDown, ArrowUp, Check, Play, Plus, RefreshCw, Shuffle, X } from 'lucide-svelte';
+  import {
+    ArrowDown,
+    ArrowUp,
+    Check,
+    Play,
+    Plus,
+    RefreshCw,
+    Shuffle,
+    Trash2,
+    X
+  } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
-  import { catalog, playlists as playlistsApi, spotify } from '$lib/api/client';
+  import { playlists as playlistsApi, spotify } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
   import { qk, queries } from '$lib/api/queries';
   import type { PlaylistTrack } from '$lib/api/types';
-  import { formatDuration, formatLongDuration, relativeTime } from '$lib/audio/format';
+  import {
+    formatDuration,
+    formatLongDuration,
+    qualityLabel,
+    relativeTime
+  } from '$lib/audio/format';
   import { playTracks } from '$lib/audio/playback';
   import { profile } from '$lib/stores/profile.svelte';
   import { startSpotifyLink, watchSpotifyLink } from '$lib/spotify';
   import { savePreferences } from '$lib/app';
   import Cover from '$lib/components/music/Cover.svelte';
+  import TrackPickerPopover from '$lib/components/music/TrackPickerPopover.svelte';
   import Spinner from '$lib/components/primitives/Spinner.svelte';
 
   const playlistId = $derived(page.params.id ?? '');
@@ -43,11 +60,8 @@
 
   let items = $state<PlaylistTrack[]>([]);
   let etag = $state('');
-  let addDialog = $state<HTMLDialogElement | null>(null);
-  let searchQuery = $state('');
-  let searchResults = $state<PlaylistTrack[]>([]);
-  let selected = $state<Set<string>>(new Set());
-  let searching = $state(false);
+  type AnchorRect = { left: number; right: number; top: number; bottom: number };
+  let addAnchor = $state<AnchorRect | null>(null);
   let reordering = $state(false);
   let spotifyFallbackLink = $state<string | null>(null);
   let cancelSpotifyWatch: (() => void) | null = null;
@@ -126,10 +140,31 @@
     }
   }
 
+  async function removePlaylist() {
+    const playlist = detail.data;
+    if (!playlist) return;
+    const confirmed = confirm(
+      `Remove “${playlist.name}” from Sonzeer?\n\nThis only deletes it here. The playlist stays untouched on Spotify.`
+    );
+    if (!confirmed) return;
+    try {
+      await playlistsApi.remove(playlistId);
+      toast.success('Playlist removed from Sonzeer');
+      queryClient.removeQueries({ queryKey: qk.playlist(profileId, playlistId) });
+      queryClient.removeQueries({ queryKey: qk.playlistTracks(profileId, playlistId) });
+      await queryClient.invalidateQueries({ queryKey: qk.playlists(profileId) });
+      await goto('/playlists');
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
   async function fetchMissing() {
     try {
       const result = await playlistsApi.fetch(playlistId);
-      toast.success(`Queued ${result.queued} fetch jobs`);
+      const count = result.jobs.length;
+      if (count === 0) toast.info('Every track here is already available');
+      else toast.success(`Queued ${count} fetch ${count === 1 ? 'job' : 'jobs'}`);
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -137,48 +172,24 @@
 
   async function recheck() {
     try {
-      await playlistsApi.recheckLossless(playlistId);
-      toast.success('Recheck queued');
+      const result = await playlistsApi.recheckLossless(playlistId);
+      const count = result.jobs.length;
+      if (count === 0) toast.info('Every available track is already lossless');
+      else toast.success(`Queued ${count} lossless recheck${count === 1 ? '' : 's'}`);
     } catch (error) {
       toast.error(errorMessage(error));
     }
   }
 
-  async function searchLocal() {
-    if (searchQuery.trim().length < 2) return;
-    searching = true;
-    try {
-      const results = await catalog.search(searchQuery.trim());
-      searchResults = (results.tracks as unknown as PlaylistTrack[]) ?? [];
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      searching = false;
-    }
+  function openAdd(event: MouseEvent) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    addAnchor = { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
   }
 
-  function toggleSelected(id: string) {
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    selected = next;
-  }
-
-  async function addSelected() {
-    if (selected.size === 0) return;
-    try {
-      const result = await playlistsApi.addTracks(playlistId, [...selected]);
-      toast.success(`Added ${result.added.length} tracks`);
-      addDialog?.close();
-      selected = new Set();
-      searchResults = [];
-      searchQuery = '';
-      void queryClient.invalidateQueries({ queryKey: qk.playlistTracks(profileId, playlistId) });
-      void queryClient.invalidateQueries({ queryKey: qk.playlist(profileId, playlistId) });
-      void queryClient.invalidateQueries({ queryKey: qk.playlists(profileId) });
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
+  function onTracksAdded() {
+    void queryClient.invalidateQueries({ queryKey: qk.playlistTracks(profileId, playlistId) });
+    void queryClient.invalidateQueries({ queryKey: qk.playlist(profileId, playlistId) });
+    void queryClient.invalidateQueries({ queryKey: qk.playlists(profileId) });
   }
 
   async function connectSpotify() {
@@ -242,12 +253,15 @@
             ><Play size={16} fill="currentColor" /> Play</button
           >
           <button class="ghost" onclick={playShuffled}><Shuffle size={15} /> Shuffle</button>
-          <button class="ghost" onclick={() => addDialog?.showModal()}
-            ><Plus size={15} /> Add tracks</button
-          >
+          <button class="ghost" onclick={openAdd}><Plus size={15} /> Add tracks</button>
           <button class="ghost" onclick={fetchMissing}><RefreshCw size={15} /> Fetch missing</button
           >
           <button class="ghost" onclick={recheck}>Recheck lossless</button>
+          <button
+            class="ghost danger"
+            onclick={removePlaylist}
+            title="Remove from Sonzeer (Spotify is not touched)"><Trash2 size={15} /> Remove</button
+          >
         </div>
 
         <div class="spotify">
@@ -267,9 +281,7 @@
     {#if items.length === 0}
       <div class="empty">
         <p>This playlist is empty.</p>
-        <button class="primary" onclick={() => addDialog?.showModal()}
-          ><Plus size={15} /> Add tracks</button
-        >
+        <button class="primary" onclick={openAdd}><Plus size={15} /> Add tracks</button>
       </div>
     {:else}
       <ol class="tracks">
@@ -286,8 +298,17 @@
               <p class="title">{track.title}</p>
               <p class="sub">{track.artist ?? 'Unknown artist'}</p>
             </div>
-            {#if track.removed_on_spotify_at}<span class="flag">removed on Spotify</span>{/if}
-            {#if !track.available}<span class="flag warn">fetching</span>{/if}
+            <div class="tags">
+              {#if track.best_quality}
+                <span class="flag quality" title="Best available quality"
+                  >{qualityLabel(track.best_quality)}</span
+                >
+              {/if}
+              {#if track.removed_on_spotify_at}
+                <span class="flag">removed on Spotify</span>
+              {/if}
+              {#if !track.available}<span class="flag warn">fetching</span>{/if}
+            </div>
             <span class="duration tabular">{formatDuration(track.duration_ms)}</span>
             <div class="row-actions">
               <button
@@ -309,55 +330,15 @@
   </div>
 {/if}
 
-<dialog bind:this={addDialog} class="dialog panel">
-  <div class="form">
-    <header class="dialog-head">
-      <h3>Add tracks</h3>
-      <button class="icon" onclick={() => addDialog?.close()} aria-label="Close"
-        ><X size={16} /></button
-      >
-    </header>
-    <form
-      class="search"
-      onsubmit={(event) => {
-        event.preventDefault();
-        void searchLocal();
-      }}
-    >
-      <input bind:value={searchQuery} placeholder="Search your library and catalog" />
-      <button type="submit" class="primary" disabled={searching}
-        >{searching ? 'Searching…' : 'Search'}</button
-      >
-    </form>
-    <ul class="results">
-      {#each searchResults as track (track.id)}
-        <li>
-          <button
-            class="pick"
-            class:on={selected.has(track.id)}
-            onclick={() => toggleSelected(track.id)}
-          >
-            <span class="check"
-              >{#if selected.has(track.id)}<Check size={12} />{/if}</span
-            >
-            <span class="pick-meta">
-              <span class="title">{track.title}</span>
-              <span class="sub">{track.artist ?? 'Unknown artist'}</span>
-            </span>
-            {#if !track.available}<span class="flag">missing</span>{/if}
-          </button>
-        </li>
-      {/each}
-    </ul>
-    <div class="actions">
-      <span class="hint">{selected.size} selected</span>
-      <div>
-        <button class="ghost" onclick={() => addDialog?.close()}>Cancel</button>
-        <button class="primary" disabled={selected.size === 0} onclick={addSelected}>Add</button>
-      </div>
-    </div>
-  </div>
-</dialog>
+{#if addAnchor}
+  <TrackPickerPopover
+    anchor={addAnchor}
+    {playlistId}
+    existingIds={items.map((track) => track.id)}
+    onclose={() => (addAnchor = null)}
+    onsaved={onTracksAdded}
+  />
+{/if}
 
 <style>
   .playlist {
@@ -453,6 +434,10 @@
   .ghost:hover {
     color: var(--text);
     border-color: var(--border-strong);
+  }
+  .ghost.danger:hover {
+    color: var(--danger);
+    border-color: color-mix(in oklab, var(--danger) 45%, var(--border));
   }
   .spotify {
     margin-top: 14px;
@@ -550,12 +535,23 @@
     font-size: 11px;
     color: var(--text-faint);
   }
+  .tags {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
   .flag {
     font-size: 10px;
     padding: 2px 7px;
     border-radius: 999px;
     border: 1px solid var(--border);
     color: var(--text-faint);
+    white-space: nowrap;
+  }
+  .flag.quality {
+    color: var(--accent);
+    border-color: color-mix(in oklab, var(--accent) 35%, var(--border));
+    background: var(--accent-soft);
   }
   .flag.warn {
     color: var(--warning);
@@ -596,106 +592,6 @@
     padding: 40px;
     border: 1px dashed var(--border);
     border-radius: var(--radius-lg);
-  }
-  .dialog {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 18px;
-    width: min(540px, 94vw);
-    color: var(--text);
-    box-shadow: var(--shadow-2);
-  }
-  .dialog::backdrop {
-    background: rgb(0 0 0 / 0.55);
-    backdrop-filter: blur(4px);
-  }
-  .form {
-    display: grid;
-    gap: 12px;
-  }
-  .dialog-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  h3 {
-    margin: 0;
-    font-family: var(--font-serif);
-    font-size: 20px;
-  }
-  .icon {
-    background: none;
-    border: 0;
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-  .search {
-    display: flex;
-    gap: 8px;
-  }
-  .search input {
-    flex: 1;
-    padding: 9px 12px;
-    border-radius: 9px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text);
-    font: inherit;
-  }
-  .results {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    max-height: 300px;
-    overflow-y: auto;
-    display: grid;
-    gap: 2px;
-  }
-  .pick {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    text-align: left;
-    padding: 7px 8px;
-    border: 0;
-    background: none;
-    border-radius: 8px;
-    color: var(--text);
-    cursor: pointer;
-  }
-  .pick:hover {
-    background: var(--surface-2);
-  }
-  .pick.on {
-    background: var(--accent-soft);
-  }
-  .check {
-    width: 16px;
-    height: 16px;
-    border-radius: 4px;
-    border: 1px solid var(--border-strong);
-    display: grid;
-    place-items: center;
-  }
-  .pick.on .check {
-    background: var(--accent);
-    color: var(--accent-contrast);
-    border-color: transparent;
-  }
-  .pick-meta {
-    flex: 1;
-    display: grid;
-    min-width: 0;
-  }
-  .actions {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .hint {
-    font-size: 12px;
-    color: var(--text-faint);
   }
   @media (max-width: 760px) {
     .hero {

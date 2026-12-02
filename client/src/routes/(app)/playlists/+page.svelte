@@ -7,6 +7,7 @@
   import { playlists as playlistsApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
   import { queries } from '$lib/api/queries';
+  import type { Playlist } from '$lib/api/types';
   import { profile } from '$lib/stores/profile.svelte';
   import PlaylistCard from '$lib/components/music/PlaylistCard.svelte';
   import SpotifyImportDialog from '$lib/components/spotify/SpotifyImportDialog.svelte';
@@ -47,6 +48,20 @@
       busy = false;
     }
   }
+
+  async function removePlaylist(playlist: Playlist) {
+    const confirmed = confirm(
+      `Remove “${playlist.name}” from Sonzeer?\n\nThis only deletes it here. The playlist stays untouched on Spotify.`
+    );
+    if (!confirmed) return;
+    try {
+      await playlistsApi.remove(playlist.id);
+      toast.success('Playlist removed from Sonzeer');
+      await queryClient.invalidateQueries({ queryKey: ['playlists', profileId] });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
 </script>
 
 <div class="page">
@@ -75,7 +90,7 @@
   {:else}
     <div class="grid">
       {#each list.data?.items ?? [] as playlist (playlist.id)}
-        <PlaylistCard {playlist} />
+        <PlaylistCard {playlist} onremove={removePlaylist} />
       {/each}
     </div>
   {/if}

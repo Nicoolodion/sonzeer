@@ -6,14 +6,15 @@
   import { Plus, Search, Sparkles } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
-  import { catalog, playlists as playlistsApi, player as playerApi } from '$lib/api/client';
+  import { catalog, player as playerApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
-  import { qk, queries } from '$lib/api/queries';
+  import { qk } from '$lib/api/queries';
   import type { Preview, RemoteTrack, Track } from '$lib/api/types';
   import { previewQueueItem, toQueueItem } from '$lib/audio/playback';
   import { profile } from '$lib/stores/profile.svelte';
   import { player } from '$lib/stores/player.svelte';
   import AlbumCard from '$lib/components/music/AlbumCard.svelte';
+  import PlaylistPicker from '$lib/components/music/PlaylistPicker.svelte';
   import TrackList from '$lib/components/music/TrackList.svelte';
   import Spinner from '$lib/components/primitives/Spinner.svelte';
   import Cover from '$lib/components/music/Cover.svelte';
@@ -32,9 +33,8 @@
   let previews = $state<Record<string, Preview>>({});
   let saved = $state<Record<string, boolean>>({});
   let busy = $state<Record<string, boolean>>({});
-  let playlistDialog = $state<HTMLDialogElement | null>(null);
-  let pendingTrack = $state<Track | null>(null);
-  let selectedPlaylist = $state('');
+  type AnchorRect = { left: number; right: number; top: number; bottom: number };
+  let picker = $state<{ anchor: AnchorRect; track: Track } | null>(null);
 
   $effect(() => {
     const next = q.trim();
@@ -60,10 +60,6 @@
     queryKey: qk.searchRemote(profileId, debounced),
     queryFn: () => catalog.searchRemote(debounced),
     enabled: enabled && mode === 'all'
-  }));
-  const playlistsQuery = createQuery(() => ({
-    ...queries.playlists(profileId),
-    enabled: !!profileId
   }));
 
   async function startPreview(candidate: RemoteTrack) {
@@ -152,40 +148,30 @@
     }
   }
 
-  async function openAdd(candidate: RemoteTrack) {
+  async function openAdd(candidate: RemoteTrack, event: MouseEvent) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     try {
-      pendingTrack = await catalog.resolve(candidate);
-      playlistDialog?.showModal();
+      const track = await catalog.resolve(candidate);
+      picker = {
+        anchor: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+        track
+      };
     } catch (error) {
       toast.error(errorMessage(error));
     }
   }
 
-  async function addToPlaylist(event: SubmitEvent) {
-    event.preventDefault();
-    if (!pendingTrack || !selectedPlaylist) return;
-    try {
-      await playlistsApi.addTracks(selectedPlaylist, [pendingTrack.id]);
-      toast.success('Added to playlist');
-      playlistDialog?.close();
-      void queryClient.invalidateQueries({
-        queryKey: ['playlist-tracks', profileId, selectedPlaylist]
-      });
-      const track = pendingTrack;
-      const active = player.item;
-      if (active && active.track_id === track.id && active.source === 'preview') {
-        const position = player.position;
-        // The promotion job moves the file; wait until the library variant is
-        // ready before switching the stream, otherwise the engine would get a
-        // 409 audio_not_ready.
-        const ready = track.available || (await waitForAvailability(track.id));
-        if (ready) {
-          await playerApi.setQueue([toQueueItem(track)], 0, true);
-          await playerApi.seek(position);
-        }
-      }
-    } catch (error) {
-      toast.error(errorMessage(error));
+  async function promotePreview(track: Track) {
+    const active = player.item;
+    if (!active || active.track_id !== track.id || active.source !== 'preview') return;
+    const position = player.position;
+    // The promotion job moves the file; wait until the library variant is
+    // ready before switching the stream, otherwise the engine would get a
+    // 409 audio_not_ready.
+    const ready = track.available || (await waitForAvailability(track.id));
+    if (ready) {
+      await playerApi.setQueue([toQueueItem(track)], 0, true);
+      await playerApi.seek(position);
     }
   }
 </script>
@@ -279,7 +265,8 @@
                 <button
                   class="chip"
                   title="Add this track to a playlist"
-                  onclick={() => openAdd(candidate)}><Plus size={12} /> Add to playlist</button
+                  onclick={(event) => openAdd(candidate, event)}
+                  ><Plus size={12} /> Add to playlist</button
                 >
               {/if}
             </div>
@@ -294,22 +281,17 @@
   {/if}
 </div>
 
-<dialog bind:this={playlistDialog} class="dialog panel">
-  <form onsubmit={addToPlaylist} class="form">
-    <h3>Add to playlist</h3>
-    <p class="hint">{pendingTrack?.title}</p>
-    <select bind:value={selectedPlaylist} required>
-      <option value="" disabled>Choose a playlist</option>
-      {#each playlistsQuery.data?.items ?? [] as playlist (playlist.id)}
-        <option value={playlist.id}>{playlist.name}</option>
-      {/each}
-    </select>
-    <div class="actions">
-      <button type="button" class="ghost" onclick={() => playlistDialog?.close()}>Cancel</button>
-      <button type="submit" class="primary" disabled={!selectedPlaylist}>Add</button>
-    </div>
-  </form>
-</dialog>
+{#if picker}
+  <PlaylistPicker
+    anchor={picker.anchor}
+    trackIds={[picker.track.id]}
+    subtitle={`${picker.track.title}${picker.track.artist ? ` · ${picker.track.artist}` : ''}`}
+    onclose={() => (picker = null)}
+    onadded={() => {
+      if (picker) void promotePreview(picker.track);
+    }}
+  />
+{/if}
 
 <style>
   .search-page {
@@ -458,55 +440,6 @@
     display: grid;
     place-items: center;
     padding: 40px;
-  }
-  .dialog {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 20px;
-    width: min(380px, 92vw);
-    color: var(--text);
-    box-shadow: var(--shadow-2);
-  }
-  .dialog::backdrop {
-    background: rgb(0 0 0 / 0.55);
-    backdrop-filter: blur(4px);
-  }
-  .form {
-    display: grid;
-    gap: 12px;
-  }
-  h3 {
-    margin: 0;
-    font-family: var(--font-serif);
-    font-size: 20px;
-  }
-  select {
-    padding: 10px 12px;
-    border-radius: 9px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text);
-    font: inherit;
-  }
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-  .primary {
-    background: var(--accent);
-    color: var(--accent-contrast);
-    border: 0;
-    padding: 9px 18px;
-    border-radius: 999px;
-    cursor: pointer;
-    font-weight: 600;
-  }
-  .ghost {
-    background: none;
-    border: 0;
-    color: var(--text-muted);
-    cursor: pointer;
   }
   @media (max-width: 700px) {
     .actions .chip {

@@ -12,6 +12,7 @@
   import { player } from '$lib/stores/player.svelte';
   import { profile } from '$lib/stores/profile.svelte';
   import Cover from './Cover.svelte';
+  import PlaylistPicker from './PlaylistPicker.svelte';
 
   let {
     track,
@@ -30,15 +31,25 @@
   const queryClient = useQueryClient();
   let favorite = $state(false);
   let favoriteFor = '';
+  let seenFavorite: boolean | null = null;
+  let busy = $state(false);
   $effect(() => {
+    const source = track.is_favorite;
     if (favoriteFor !== track.id) {
       favoriteFor = track.id;
-      favorite = track.is_favorite;
+      seenFavorite = source;
+      favorite = source;
+    } else if (seenFavorite !== source) {
+      // Keep the row in sync when another surface (player bar, now playing)
+      // changes the favorite state for this same track.
+      seenFavorite = source;
+      favorite = source;
     }
   });
   let menuOpen = $state(false);
   let menuStyle = $state('');
-  let busy = $state(false);
+  type AnchorRect = { left: number; right: number; top: number; bottom: number };
+  let pickerAnchor = $state<AnchorRect | null>(null);
 
   const isCurrent = $derived(player.item?.track_id === track.id);
   const isPlaying = $derived(isCurrent && player.playing);
@@ -49,8 +60,8 @@
       return;
     }
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const width = 184;
-    const height = 124;
+    const width = 196;
+    const height = contextLabel ? 168 : 150;
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
     const top =
       rect.bottom + height + 8 > window.innerHeight
@@ -84,6 +95,7 @@
     try {
       if (next) await library.favorite(track.id);
       else await library.unfavorite(track.id);
+      if (player.item?.track_id === track.id) player.setFavorite(track.id, next);
       const id = profile.profile?.id ?? 'unknown';
       void queryClient.invalidateQueries({ queryKey: qk.favorites(id) });
       void queryClient.invalidateQueries({ queryKey: ['library', id] });
@@ -103,6 +115,12 @@
     } catch (error) {
       toast.error(errorMessage(error));
     }
+  }
+
+  function openPlaylists(event: MouseEvent) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    pickerAnchor = { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    menuOpen = false;
   }
 </script>
 
@@ -171,6 +189,7 @@
     ></button>
     <div class="menu panel" role="menu" style={menuStyle}>
       <button role="menuitem" onclick={queue}>Add to queue</button>
+      <button role="menuitem" onclick={openPlaylists}>Add to playlist</button>
       <button
         role="menuitem"
         onclick={async () => {
@@ -186,6 +205,15 @@
     </div>
   {/if}
 </div>
+
+{#if pickerAnchor}
+  <PlaylistPicker
+    anchor={pickerAnchor}
+    trackIds={[track.id]}
+    subtitle={`${track.title}${track.artist ? ` · ${track.artist}` : ''}`}
+    onclose={() => (pickerAnchor = null)}
+  />
+{/if}
 
 <style>
   .row {

@@ -4,8 +4,8 @@
 
   import { jobs } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
-  import { relativeTime } from '$lib/audio/format';
-  import { activity, isTerminal } from '$lib/stores/activity.svelte';
+  import { relativeTimeMs } from '$lib/audio/format';
+  import { activity } from '$lib/stores/activity.svelte';
   import { player } from '$lib/stores/player.svelte';
   import { ui } from '$lib/stores/ui.svelte';
 
@@ -34,6 +34,10 @@
     </header>
 
     <div class="body">
+      {#if !activity.online}
+        <p class="offline">Reconnecting… live updates are paused.</p>
+      {/if}
+
       <section>
         <h4>In progress</h4>
         {#if activeItems.length === 0}
@@ -52,7 +56,7 @@
                 </div>
               {/if}
               <div class="foot">
-                <span class="time">{relativeTime(event.created_at ?? null)}</span>
+                <span class="time">Started {relativeTimeMs(event.startedAt)}</span>
                 <button class="text" onclick={() => cancel(event.job_id)}>Cancel</button>
               </div>
             </article>
@@ -61,7 +65,12 @@
       </section>
 
       <section>
-        <h4>Recent</h4>
+        <div class="section-head">
+          <h4>Recent</h4>
+          {#if recentItems.length > 0}
+            <button class="text" onclick={() => activity.clearFinished()}>Clear</button>
+          {/if}
+        </div>
         {#if recentItems.length === 0}
           <p class="empty">No recent jobs.</p>
         {:else}
@@ -73,10 +82,8 @@
               </div>
               <p class="message">{event.message}</p>
               <div class="foot">
-                <span class="time">{relativeTime(event.created_at ?? null)}</span>
-                {#if event.state === 'failed' && !isTerminal(event.state)}
-                  <button class="text" onclick={() => retry(event.job_id)}>Retry</button>
-                {:else if event.state === 'failed'}
+                <span class="time">{relativeTimeMs(event.finishedAt ?? event.startedAt)}</span>
+                {#if event.state === 'failed' || event.state === 'cancelled'}
                   <button class="text" onclick={() => retry(event.job_id)}>Retry</button>
                 {/if}
               </div>
@@ -154,6 +161,24 @@
     letter-spacing: 0.14em;
     color: var(--text-faint);
     font-weight: 600;
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .section-head h4 {
+    margin-bottom: 8px;
+  }
+  .offline {
+    margin: 0;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in oklab, var(--warning) 30%, var(--border));
+    background: color-mix(in oklab, var(--warning) 10%, transparent);
+    color: var(--warning);
+    font-size: 12px;
   }
   .card {
     border: 1px solid var(--border);

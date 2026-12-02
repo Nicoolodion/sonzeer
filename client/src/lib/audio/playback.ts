@@ -12,7 +12,8 @@ export function toQueueItem(track: Track): QueueItem {
     source: 'track',
     audio_file_id: null,
     preview_id: null,
-    quality: track.best_quality ?? null
+    quality: track.best_quality ?? null,
+    is_favorite: track.is_favorite
   };
 }
 
@@ -27,7 +28,8 @@ export function previewQueueItem(track: Track, preview: Preview): QueueItem {
     source: 'preview',
     audio_file_id: preview.audio_file_id ?? null,
     preview_id: preview.id,
-    quality: null
+    quality: null,
+    is_favorite: track.is_favorite
   };
 }
 

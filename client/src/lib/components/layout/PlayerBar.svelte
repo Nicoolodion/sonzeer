@@ -30,19 +30,12 @@
   let dragging = $state(false);
   let dragValue = $state(0);
   const volumeValue = $derived(player.volume);
-  let favorited = $state(false);
-
-  $effect(() => {
-    // Reset the local heart when the track changes; the queue item carries no
-    // favorite flag, so the row query is the source of truth.
-    void player.item?.track_id;
-    favorited = false;
-  });
 
   const position = $derived(dragging ? dragValue : player.position);
   const duration = $derived(player.duration ?? player.item?.duration_ms ?? 0);
   const progress = $derived(duration > 0 ? Math.min(100, (position / duration) * 100) : 0);
   const item = $derived(player.item);
+  const favorited = $derived(item?.is_favorite ?? false);
 
   async function toggle() {
     try {
@@ -93,14 +86,15 @@
 
   async function toggleFavorite() {
     if (!item) return;
-    favorited = !favorited;
+    const next = !favorited;
+    player.setFavorite(item.track_id, next);
     try {
-      if (favorited) await library.favorite(item.track_id);
+      if (next) await library.favorite(item.track_id);
       else await library.unfavorite(item.track_id);
       const id = profile.profile?.id ?? 'unknown';
       void queryClient.invalidateQueries({ queryKey: qk.favorites(id) });
     } catch (error) {
-      favorited = !favorited;
+      player.setFavorite(item.track_id, !next);
       toast.error(errorMessage(error));
     }
   }

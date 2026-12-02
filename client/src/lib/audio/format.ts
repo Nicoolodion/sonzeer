@@ -25,6 +25,11 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
 }
 
+export function relativeTimeMs(ms: number | null | undefined): string {
+  if (!ms) return '';
+  return relativeTime(new Date(ms).toISOString());
+}
+
 export function relativeTime(iso: string | null | undefined): string {
   if (!iso) return '';
   const then = new Date(iso).getTime();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { useQueryClient } from '@tanstack/svelte-query';
   import {
     ChevronDown,
     Heart,
@@ -14,20 +15,18 @@
 
   import { library, player as playerApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
+  import { qk } from '$lib/api/queries';
   import { formatDuration, qualityLabel } from '$lib/audio/format';
   import { player } from '$lib/stores/player.svelte';
+  import { profile } from '$lib/stores/profile.svelte';
   import { ui } from '$lib/stores/ui.svelte';
   import Cover from '$lib/components/music/Cover.svelte';
 
-  let favorited = $state(false);
+  const queryClient = useQueryClient();
   let dragging = $state(false);
   let dragValue = $state(0);
 
-  $effect(() => {
-    void player.item?.track_id;
-    favorited = false;
-  });
-
+  const favorited = $derived(player.item?.is_favorite ?? false);
   const position = $derived(dragging ? dragValue : player.position);
   const duration = $derived(player.duration ?? player.item?.duration_ms ?? 0);
   const progress = $derived(duration > 0 ? (position / duration) * 100 : 0);
@@ -37,13 +36,17 @@
   }
 
   async function toggleFavorite() {
-    if (!player.item) return;
-    favorited = !favorited;
+    const item = player.item;
+    if (!item) return;
+    const next = !favorited;
+    player.setFavorite(item.track_id, next);
     try {
-      if (favorited) await library.favorite(player.item.track_id);
-      else await library.unfavorite(player.item.track_id);
+      if (next) await library.favorite(item.track_id);
+      else await library.unfavorite(item.track_id);
+      const id = profile.profile?.id ?? 'unknown';
+      void queryClient.invalidateQueries({ queryKey: qk.favorites(id) });
     } catch (error) {
-      favorited = !favorited;
+      player.setFavorite(item.track_id, !next);
       toast.error(errorMessage(error));
     }
   }
