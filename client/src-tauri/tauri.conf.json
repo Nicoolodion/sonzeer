@@ -53,6 +53,9 @@
       "nsis": {
         "installMode": "perMachine"
       }
+    },
+    "android": {
+      "minSdkVersion": 26
     }
   },
   "plugins": {

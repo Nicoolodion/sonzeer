@@ -20,7 +20,12 @@ impl AppDirs {
         let config = path.app_config_dir().map_err(|e| dirs_error("config", e))?;
         let cache = path.app_cache_dir().map_err(|e| dirs_error("cache", e))?;
         let data = path.app_data_dir().map_err(|e| dirs_error("data", e))?;
-        let logs = path.app_log_dir().map_err(|e| dirs_error("log", e))?;
+        // Some mobile builds do not expose a log directory; keep startup
+        // working by falling back to the data directory.
+        let logs = path
+            .app_log_dir()
+            .or_else(|_| path.app_data_dir().map(|dir| dir.join("logs")))
+            .map_err(|e| dirs_error("log", e))?;
         for dir in [&config, &cache, &data, &logs] {
             std::fs::create_dir_all(dir).map_err(|e| {
                 ApiError::new(0, "dir_error", "Cannot create app directory", e.to_string())
