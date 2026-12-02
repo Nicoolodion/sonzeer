@@ -12,7 +12,6 @@ mod platform;
 mod state;
 mod store;
 
-#[cfg(desktop)]
 use tauri::Manager;
 
 fn init_logging(app: &tauri::AppHandle) {

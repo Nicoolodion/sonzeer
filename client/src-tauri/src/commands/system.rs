@@ -36,6 +36,8 @@ pub async fn open_external(url: String) -> Result<(), ApiError> {
 }
 
 fn try_open(url: &str) -> Result<(), String> {
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let _ = url;
     #[cfg(target_os = "linux")]
     {
         let kde = std::env::var("XDG_CURRENT_DESKTOP")

@@ -4,11 +4,18 @@
 //! thread. The rest of the app talks to it through a channel; OS commands come
 //! back through another channel and are drained by the player bridge.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use sonzeer_core::audio::{MediaCommand, MediaControls, MediaMetadata, PlaybackStatus};
+use sonzeer_core::audio::MediaControls;
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use sonzeer_core::audio::{MediaCommand, MediaMetadata, PlaybackStatus};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::sync::mpsc::{channel, Receiver, Sender};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::sync::Mutex;
 
 pub fn create() -> Arc<dyn MediaControls> {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
