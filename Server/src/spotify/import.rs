@@ -416,7 +416,7 @@ pub async fn run_import(state: &AppState, job: &JobRow) -> Result<Value> {
             .await?;
     }
 
-    let oracle = DeezerOracle::new(&state.cfg.deezer_base, &state.cfg.http_contact);
+    let oracle = state.deezer.clone();
     let ctx = ImportContext {
         state,
         playlist_id,
@@ -457,7 +457,7 @@ pub async fn run_sync(state: &AppState, job: &JobRow) -> Result<Value> {
     let items = fetch_all_items(state, &token, &spotify_id).await?;
     let meta = playlist_meta(state, &token, &spotify_id).await;
 
-    let oracle = DeezerOracle::new(&state.cfg.deezer_base, &state.cfg.http_contact);
+    let oracle = state.deezer.clone();
     let ctx = ImportContext {
         state,
         playlist_id,

@@ -1,6 +1,7 @@
 //! Router composition and middleware.
 
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Request, State};
@@ -166,6 +167,29 @@ async fn metrics(State(state): State<AppState>) -> Result<Response, AppError> {
     for (status, count) in queue {
         body.push_str(&format!("sonzeer_jobs{{status=\"{status}\"}} {count}\n"));
     }
+    let stats = &state.search_stats;
+    body.push_str(&format!(
+        "# HELP sonzeer_search_local_total Local catalog searches\n\
+         # TYPE sonzeer_search_local_total counter\n\
+         sonzeer_search_local_total {}\n\
+         # HELP sonzeer_search_local_empty Local searches with no matches\n\
+         # TYPE sonzeer_search_local_empty counter\n\
+         sonzeer_search_local_empty {}\n\
+         # HELP sonzeer_search_remote_total Remote catalog searches\n\
+         # TYPE sonzeer_search_remote_total counter\n\
+         sonzeer_search_remote_total {}\n\
+         # HELP sonzeer_search_remote_empty Remote searches with no matches\n\
+         # TYPE sonzeer_search_remote_empty counter\n\
+         sonzeer_search_remote_empty {}\n\
+         # HELP sonzeer_search_remote_failed Remote searches that failed upstream\n\
+         # TYPE sonzeer_search_remote_failed counter\n\
+         sonzeer_search_remote_failed {}\n",
+        stats.local_total.load(Ordering::Relaxed),
+        stats.local_empty.load(Ordering::Relaxed),
+        stats.remote_total.load(Ordering::Relaxed),
+        stats.remote_empty.load(Ordering::Relaxed),
+        stats.remote_failed.load(Ordering::Relaxed),
+    ));
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],

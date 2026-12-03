@@ -1,14 +1,15 @@
 //! Catalog HTTP routes.
 
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::acquisition::identity::{
-    parse_link, split_artist_title, DeezerOracle, Track as CanonicalTrack,
-};
+use crate::acquisition::identity::{parse_link, split_artist_title, Track as CanonicalTrack};
 use crate::auth::extractors::AuthUser;
 use crate::catalog::{covers, search, AlbumDto, ArtistDto, AudioVariantDto, TrackDto};
 use crate::error::{ApiResult, AppError};
@@ -71,7 +72,7 @@ pub async fn search_local(
     if query.q.trim().is_empty() {
         return Err(AppError::validation("q is required"));
     }
-    let key = format!("search:{}", user.id);
+    let key = format!("search:local:{}", user.id);
     if !state
         .limiter
         .check(&key, 60, std::time::Duration::from_secs(60))
@@ -88,6 +89,7 @@ pub async fn search_local(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
+    let started = Instant::now();
     let results = search::search_all(
         &state,
         user.id,
@@ -96,6 +98,25 @@ pub async fn search_local(
         query.limit.unwrap_or(20),
     )
     .await?;
+    state
+        .search_stats
+        .local_total
+        .fetch_add(1, Ordering::Relaxed);
+    if results.tracks.is_empty() && results.albums.is_empty() && results.artists.is_empty() {
+        state
+            .search_stats
+            .local_empty
+            .fetch_add(1, Ordering::Relaxed);
+    }
+    tracing::info!(
+        user_id = %user.id,
+        query = %query.q,
+        tracks = results.tracks.len(),
+        albums = results.albums.len(),
+        artists = results.artists.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "local search completed"
+    );
     Ok(Json(results))
 }
 
@@ -120,7 +141,7 @@ pub async fn search_remote(
     if q.is_empty() {
         return Err(AppError::validation("q is required"));
     }
-    let key = format!("search:{}", _user.id);
+    let key = format!("search:remote:{}", _user.id);
     if !state
         .limiter
         .check(&key, 60, std::time::Duration::from_secs(60))
@@ -130,11 +151,11 @@ pub async fn search_remote(
             retry_after_secs: 60,
         });
     }
-    let oracle = DeezerOracle::new(&state.cfg.deezer_base, &state.cfg.http_contact);
     let limit = query.limit.unwrap_or(10).clamp(1, 25) as usize;
+    let started = Instant::now();
     let mut candidates: Vec<CanonicalTrack> = Vec::new();
     if let Some(link) = parse_link(q) {
-        match oracle.link(&state.http, &link.kind, &link.id).await {
+        match state.deezer.link(&state.http, &link.kind, &link.id).await {
             Ok(tracks) => candidates = tracks.into_iter().take(limit).collect(),
             Err(error) => {
                 tracing::warn!(%error, "remote link lookup failed, falling back to text search");
@@ -143,9 +164,31 @@ pub async fn search_remote(
     }
     if candidates.is_empty() {
         let (artist, title) = split_artist_title(q);
-        candidates = oracle.search(&state.http, &title, &artist, limit).await;
+        candidates = match state
+            .deezer
+            .search_checked(&state.http, &title, &artist, limit)
+            .await
+        {
+            Ok(tracks) => tracks,
+            Err(error) => {
+                state
+                    .search_stats
+                    .remote_failed
+                    .fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(
+                    %error,
+                    query = %q,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "remote search failed"
+                );
+                return Err(AppError::upstream(
+                    "search_unavailable",
+                    "The music catalog is temporarily unavailable. Try again in a moment.",
+                ));
+            }
+        };
     }
-    let items = candidates
+    let items: Vec<RemoteTrackDto> = candidates
         .into_iter()
         .map(|t| RemoteTrackDto {
             title: t.title,
@@ -158,6 +201,23 @@ pub async fn search_remote(
             deezer_id: t.deezer_id,
         })
         .collect();
+    state
+        .search_stats
+        .remote_total
+        .fetch_add(1, Ordering::Relaxed);
+    if items.is_empty() {
+        state
+            .search_stats
+            .remote_empty
+            .fetch_add(1, Ordering::Relaxed);
+    }
+    tracing::info!(
+        user_id = %_user.id,
+        query = %q,
+        results = items.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "remote search completed"
+    );
     Ok(Json(ListResponse {
         items,
         next_cursor: None,
@@ -489,16 +549,21 @@ pub async fn track_cover(
         .await?
         .unwrap_or((None, None));
         if deezer_id.is_some() || isrc.is_some() {
-            let oracle = DeezerOracle::new(&state.cfg.deezer_base, &state.cfg.http_contact);
             let lookup = async {
                 match deezer_id {
-                    Some(id) => oracle
+                    Some(id) => state
+                        .deezer
                         .link(&state.http, "deezer_track", &id.to_string())
                         .await
                         .ok()
                         .and_then(|tracks| tracks.into_iter().next()),
                     None => match isrc {
-                        Some(isrc) => oracle.by_isrc(&state.http, &isrc).await.ok().flatten(),
+                        Some(isrc) => state
+                            .deezer
+                            .by_isrc(&state.http, &isrc)
+                            .await
+                            .ok()
+                            .flatten(),
                         None => None,
                     },
                 }

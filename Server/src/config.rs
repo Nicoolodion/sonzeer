@@ -82,6 +82,7 @@ pub struct Config {
     pub track_timeout: u64,
     pub deezer_base: String,
     pub http_contact: String,
+    pub deezer_cache_ttl_sec: u64,
 
     // Spotify
     pub spotify_client_id: String,
@@ -293,6 +294,7 @@ impl Config {
                 "SONZEER_HTTP_CONTACT",
                 "sonzeer/0.1 (self-hosted music server)",
             ),
+            deezer_cache_ttl_sec: parse_num("SONZEER_DEEZER_CACHE_TTL_SEC", 300)?,
 
             spotify_client_id: string("SONZEER_SPOTIFY_CLIENT_ID", ""),
             spotify_client_secret: string("SONZEER_SPOTIFY_CLIENT_SECRET", ""),

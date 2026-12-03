@@ -198,6 +198,7 @@ mod tests {
                 track_timeout: 600,
                 deezer_base: "https://api.deezer.com".into(),
                 http_contact: "test".into(),
+                deezer_cache_ttl_sec: 300,
                 spotify_client_id: String::new(),
                 spotify_client_secret: String::new(),
                 spotify_redirect_uri: "http://localhost/cb".into(),

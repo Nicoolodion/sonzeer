@@ -96,6 +96,15 @@ impl AppError {
         )
     }
 
+    pub fn upstream(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::BAD_GATEWAY,
+            code,
+            "Upstream unavailable",
+            message,
+        )
+    }
+
     pub fn not_entitled() -> Self {
         Self::forbidden(
             "not_entitled",

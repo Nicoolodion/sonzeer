@@ -23,7 +23,7 @@
   const queryClient = useQueryClient();
 
   let q = $state('');
-  let mode = $state<'library' | 'all'>('library');
+  let mode = $state<'library' | 'all'>('all');
 
   onMount(() => {
     q = page.url.searchParams.get('q') ?? '';
@@ -192,10 +192,10 @@
   </form>
 
   <div class="tabs">
-    <button class:active={mode === 'library'} onclick={() => (mode = 'library')}>Library</button>
     <button class:active={mode === 'all'} onclick={() => (mode = 'all')}
       ><Sparkles size={13} /> All music</button
     >
+    <button class:active={mode === 'library'} onclick={() => (mode = 'library')}>Library</button>
   </div>
 
   {#if !enabled}
@@ -203,6 +203,11 @@
   {:else if mode === 'library'}
     {#if local.isLoading}
       <div class="loading"><Spinner /></div>
+    {:else if local.isError}
+      <div class="error-box">
+        <p>Could not search your library. {errorMessage(local.error)}</p>
+        <button class="chip" onclick={() => local.refetch()}>Try again</button>
+      </div>
     {:else if local.data}
       {#if local.data.tracks.length === 0 && local.data.albums.length === 0 && local.data.artists.length === 0}
         <p class="hint">No matches in your library. Try “All music”.</p>
@@ -232,6 +237,11 @@
     {/if}
   {:else if remote.isLoading}
     <div class="loading"><Spinner /></div>
+  {:else if remote.isError}
+    <div class="error-box">
+      <p>Could not reach the music catalog. {errorMessage(remote.error)}</p>
+      <button class="chip" onclick={() => remote.refetch()}>Try again</button>
+    </div>
   {:else if remote.data}
     {#if remote.data.items.length === 0}
       <p class="hint">No remote matches.</p>
@@ -434,6 +444,22 @@
     color: var(--text-faint);
     font-size: 13px;
     margin: 14px 0;
+  }
+  .error-box {
+    border: 1px solid color-mix(in oklab, var(--danger) 35%, transparent);
+    background: color-mix(in oklab, var(--danger) 8%, transparent);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin: 14px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .error-box p {
+    margin: 0;
+    color: var(--text);
+    font-size: 13px;
   }
   .hint.small {
     font-size: 11px;

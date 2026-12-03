@@ -89,6 +89,19 @@ impl JobKind {
                 | JobKind::LibraryScan
         )
     }
+
+    /// A job kind can be retryable in general while a specific error is
+    /// permanent. Spotify 403s (app in Development Mode, missing scope) will
+    /// never succeed until the account or app is fixed, so retrying five times
+    /// only hides the actionable message behind a generic `Forbidden`.
+    pub fn retryable_for_error(self, error: &str) -> bool {
+        if !self.retryable() {
+            return false;
+        }
+        !(error.contains("Spotify refused")
+            || error.contains("HTTP 403")
+            || error.contains("(403)"))
+    }
 }
 
 /// Backoff in seconds, exponential with jitter.
@@ -97,4 +110,23 @@ pub fn backoff_secs(attempts: i32) -> i64 {
     let capped = base.min(900);
     let jitter = rand::random::<u64>() % (capped as u64 / 4 + 1);
     capped + jitter as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spotify_forbidden_is_not_retried() {
+        assert!(!JobKind::ImportSpotifyPlaylist
+            .retryable_for_error("Spotify refused the request: Forbidden"));
+        assert!(!JobKind::SyncSpotifyPlaylist.retryable_for_error("HTTP 403"));
+        assert!(JobKind::SyncSpotifyPlaylist.retryable_for_error("network timeout"));
+    }
+
+    #[test]
+    fn permanent_job_kinds_never_retry() {
+        assert!(!JobKind::CleanupPreviews.retryable_for_error("anything"));
+        assert!(!JobKind::LibraryScan.retryable_for_error("anything"));
+    }
 }

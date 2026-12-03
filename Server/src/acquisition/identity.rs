@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use reqwest::Client;
@@ -359,19 +360,34 @@ fn rank_candidates(
         .collect()
 }
 
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(300);
+const CACHE_PRUNE_AT: usize = 512;
+
+#[derive(Clone)]
+struct CacheEntry {
+    value: serde_json::Value,
+    expires_at: Instant,
+}
+
 #[derive(Clone)]
 pub struct DeezerOracle {
     base: String,
     contact: String,
-    cache: Arc<Mutex<HashMap<String, serde_json::Value>>>,
+    cache: Arc<Mutex<HashMap<String, CacheEntry>>>,
+    ttl: Duration,
 }
 
 impl DeezerOracle {
     pub fn new(base: impl Into<String>, contact: impl Into<String>) -> Self {
+        Self::with_ttl(base, contact, DEFAULT_CACHE_TTL)
+    }
+
+    pub fn with_ttl(base: impl Into<String>, contact: impl Into<String>, ttl: Duration) -> Self {
         Self {
             base: base.into().trim_end_matches('/').to_string(),
             contact: contact.into(),
             cache: Arc::new(Mutex::new(HashMap::new())),
+            ttl: ttl.max(Duration::from_secs(1)),
         }
     }
 
@@ -382,8 +398,14 @@ impl DeezerOracle {
         params: &[(&str, String)],
     ) -> Result<serde_json::Value> {
         let key = format!("{path}?{params:?}");
-        if let Some(hit) = self.cache.lock().await.get(&key).cloned() {
-            return Ok(hit);
+        {
+            let mut cache = self.cache.lock().await;
+            if let Some(entry) = cache.get(&key) {
+                if entry.expires_at > Instant::now() {
+                    return Ok(entry.value.clone());
+                }
+                cache.remove(&key);
+            }
         }
         let mut last_err = anyhow!("deezer request failed");
         for attempt in 0..3u32 {
@@ -402,7 +424,18 @@ impl DeezerOracle {
                         if value.get("error").is_some() {
                             return Err(anyhow!("deezer: {value}"));
                         }
-                        self.cache.lock().await.insert(key.clone(), value.clone());
+                        let now = Instant::now();
+                        let mut cache = self.cache.lock().await;
+                        if cache.len() >= CACHE_PRUNE_AT {
+                            cache.retain(|_, entry| entry.expires_at > now);
+                        }
+                        cache.insert(
+                            key.clone(),
+                            CacheEntry {
+                                value: value.clone(),
+                                expires_at: now + self.ttl,
+                            },
+                        );
                         return Ok(value);
                     }
                     if matches!(status.as_u16(), 429 | 500 | 502 | 503) {
@@ -424,6 +457,33 @@ impl DeezerOracle {
         Err(last_err)
     }
 
+    /// Search Deezer and propagate provider failures so the API can tell the
+    /// difference between "no matches" and "the catalog is unavailable".
+    pub async fn search_checked(
+        &self,
+        http: &Client,
+        title: &str,
+        artist: &str,
+        limit: usize,
+    ) -> Result<Vec<Track>> {
+        let q = format!("{artist} {title}").trim().to_string();
+        let value = self
+            .get(
+                http,
+                "/search",
+                &[("q", q), ("limit", (limit * 2).to_string())],
+            )
+            .await?;
+        let items = value
+            .get("data")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(rank_candidates(title, artist, items, limit))
+    }
+
+    /// Best-effort variant used by acquisition and imports, where a temporary
+    /// metadata outage should degrade to the caller's own identity fallback.
     pub async fn search(
         &self,
         http: &Client,
@@ -431,27 +491,13 @@ impl DeezerOracle {
         artist: &str,
         limit: usize,
     ) -> Vec<Track> {
-        let q = format!("{artist} {title}").trim().to_string();
-        let value = match self
-            .get(
-                http,
-                "/search",
-                &[("q", q), ("limit", (limit * 2).to_string())],
-            )
-            .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!(error = %e, "deezer search failed");
-                return Vec::new();
+        match self.search_checked(http, title, artist, limit).await {
+            Ok(tracks) => tracks,
+            Err(error) => {
+                tracing::warn!(error = %error, "deezer search failed");
+                Vec::new()
             }
-        };
-        let items = value
-            .get("data")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        rank_candidates(title, artist, items, limit)
+        }
     }
 
     pub async fn by_isrc(&self, http: &Client, isrc: &str) -> Result<Option<Track>> {

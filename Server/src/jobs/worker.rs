@@ -34,17 +34,26 @@ pub fn spawn_workers(state: AppState) {
 }
 
 async fn worker_loop(state: AppState, worker_id: String) {
+    let mut error_backoff = 1u64;
     loop {
         let claimed = queue::claim(&state.db, &worker_id, 900).await;
         let job = match claimed {
-            Ok(Some(job)) => job,
+            Ok(Some(job)) => {
+                error_backoff = 1;
+                job
+            }
             Ok(None) => {
                 tokio::time::sleep(Duration::from_millis(800)).await;
                 continue;
             }
             Err(e) => {
-                tracing::error!(error = %e, "cannot claim a job");
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tracing::error!(
+                    error = %e,
+                    retry_in_secs = error_backoff,
+                    "cannot claim a job"
+                );
+                tokio::time::sleep(Duration::from_secs(error_backoff)).await;
+                error_backoff = (error_backoff * 2).min(30);
                 continue;
             }
         };
@@ -124,7 +133,7 @@ async fn process(state: &AppState, job: &JobRow, kind: JobKind, worker_id: &str)
                 return;
             }
             let message = format!("{e:#}");
-            let retry = kind.retryable();
+            let retry = kind.retryable_for_error(&message);
             let status = queue::fail(&state.db, job.id, &message, retry)
                 .await
                 .unwrap_or("failed");
