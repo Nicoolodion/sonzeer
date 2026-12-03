@@ -586,6 +586,12 @@ async fn run_fetch_inner(
         {
             tracing::warn!(error = %e, "tagging failed; keeping untagged audio");
         }
+        // Must happen before content hashing: the seek table is part of the
+        // stored file and therefore part of its dedup hash. Reuse the tagging
+        // permit rather than acquiring a second one (which could deadlock).
+        if !verify::add_seekpoints(&result.path).await {
+            tracing::warn!(path = %result.path.display(), "could not add FLAC seek points");
+        }
     }
 
     // ---- 7. Promote + DB -------------------------------------------------

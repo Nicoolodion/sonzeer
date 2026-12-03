@@ -303,6 +303,25 @@ pub async fn tag(
     Ok(())
 }
 
+/// Add dense FLAC seek points so Symphonia can jump via the SEEKTABLE index
+/// instead of binary-searching the whole file over HTTP. ffmpeg's FLAC muxer
+/// drops the source seek table while tagging, which made long seeks take
+/// seconds. This is metadata-only and does not re-encode audio.
+pub async fn add_seekpoints(path: &Path) -> bool {
+    match Command::new("metaflac")
+        .arg("--add-seekpoint=0.5s")
+        .arg(path)
+        .status()
+        .await
+    {
+        Ok(status) => status.success(),
+        Err(error) => {
+            tracing::debug!(%error, "metaflac unavailable; skipping seek points");
+            false
+        }
+    }
+}
+
 /// Optional chromaprint fingerprint; returns None when `fpcalc` is absent.
 pub async fn fingerprint(path: &Path, seconds: u32) -> Option<String> {
     let output = Command::new("fpcalc")
