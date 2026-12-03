@@ -132,7 +132,27 @@ impl ChunkWindow {
         self.chunks.contains_key(&index)
     }
 
+    /// Number of bytes a chunk must contain to serve its full range.
+    pub fn expected_len(&self, index: u64) -> usize {
+        match self.chunk_range(index) {
+            Some((start, end)) => (end - start + 1) as usize,
+            None => 0,
+        }
+    }
+
+    /// A chunk only counts as buffered once it holds every byte it promises.
+    /// Truncated responses are thereby retried instead of being treated as a
+    /// complete chunk (which would either corrupt audio or dead-lock a reader).
+    pub fn is_complete(&self, index: u64) -> bool {
+        self.chunks
+            .get(&index)
+            .is_some_and(|bytes| bytes.len() >= self.expected_len(index))
+    }
+
     pub fn insert(&mut self, index: u64, bytes: Vec<u8>) {
+        if bytes.len() < self.expected_len(index) {
+            return;
+        }
         self.last_touched += 1;
         self.touches.insert(index, self.last_touched);
         self.chunks.insert(index, Arc::new(bytes));
@@ -149,7 +169,7 @@ impl ChunkWindow {
         let last = self.chunk_index(start + len - 1);
         let mut out = Vec::new();
         for index in first..=last {
-            if !self.contains(index) {
+            if !self.is_complete(index) {
                 out.push(index);
                 if out.len() >= self.max_chunks {
                     break;
@@ -169,7 +189,7 @@ impl ChunkWindow {
                     break;
                 }
             }
-            if !self.contains(index) && !plan.contains(&index) {
+            if !self.is_complete(index) && !plan.contains(&index) {
                 plan.push(index);
             }
             if plan.len() >= self.max_chunks {
@@ -193,7 +213,7 @@ impl ChunkWindow {
         let first = self.chunk_index(position);
         let last = self.chunk_index(position + len as u64 - 1);
         for index in first..=last {
-            if !self.contains(index) {
+            if !self.is_complete(index) {
                 return None;
             }
         }
@@ -303,10 +323,21 @@ mod tests {
     }
 
     #[test]
-    fn eviction_keeps_the_window_bounded() {
+    fn truncated_chunks_are_treated_as_missing() {
         let mut w = window();
+        w.insert(0, vec![0, 1]);
+        assert!(!w.is_complete(0));
+        assert_eq!(w.missing(0, 2), vec![0]);
+        w.insert(0, vec![0, 1, 2, 3]);
+        assert!(w.is_complete(0));
+        assert_eq!(w.read(0, 4).unwrap(), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn eviction_keeps_the_window_bounded() {
+        let mut w = ChunkWindow::new(4, 3);
         for index in 0..5 {
-            w.insert(index, vec![index as u8]);
+            w.insert(index, vec![index as u8; 4]);
         }
         assert_eq!(w.chunks.len(), 3);
     }

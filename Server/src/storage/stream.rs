@@ -12,6 +12,10 @@ use tokio_util::io::ReaderStream;
 use crate::error::AppError;
 use crate::storage::Storage;
 
+/// Read audio from disk in 64 KiB blocks. The previous default (4 KiB) means
+/// eight times as many wakeups and HTTP body frames for the same range.
+const STREAM_BUFFER: usize = 64 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ByteRange {
     pub start: u64,
@@ -212,7 +216,7 @@ pub async fn serve(
             let file = File::open(&path)
                 .await
                 .map_err(|e| AppError::internal(format!("open audio: {e}")))?;
-            let stream = ReaderStream::new(file);
+            let stream = ReaderStream::with_capacity(file, STREAM_BUFFER);
             Ok(builder.body(Body::from_stream(stream)).unwrap())
         }
         RangeDecision::Single(range) => {
@@ -234,7 +238,7 @@ pub async fn serve(
             if head {
                 return Ok(builder.body(Body::empty()).unwrap());
             }
-            let stream = ReaderStream::new(limited);
+            let stream = ReaderStream::with_capacity(limited, STREAM_BUFFER);
             Ok(builder.body(Body::from_stream(stream)).unwrap())
         }
     }

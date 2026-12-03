@@ -168,6 +168,7 @@ impl PlayerManager {
         let mut runtime = self.inner.lock();
         runtime.generation = runtime.generation.wrapping_add(1);
         if let Some(controller) = runtime.controller.take() {
+            controller.cancel_pending();
             let _ = controller.send(EngineCommand::Stop);
             let _ = controller.send(EngineCommand::Shutdown);
         }
@@ -341,6 +342,7 @@ impl PlayerManager {
 
     pub fn stop(&self, app: &AppHandle) {
         if let Some(controller) = self.controller() {
+            controller.cancel_pending();
             let _ = controller.send(EngineCommand::Stop);
         }
         {
@@ -379,6 +381,9 @@ impl PlayerManager {
             return Err(ApiError::not_authenticated("No active profile"));
         };
         let url = item_stream_url(&item, &quality, &base_url)?;
+        // Supersede any load that is still probing/fetching before queueing the
+        // next one. Without this a slow track blocks every later skip.
+        let generation = controller.begin_load();
         controller
             .send(EngineCommand::Load(LoadRequest {
                 url: url.clone(),
@@ -389,6 +394,7 @@ impl PlayerManager {
                 start_ms,
                 preview: matches!(item.source, TrackSource::Preview),
                 cover: None,
+                generation,
             }))
             .map_err(crate::error::internal)?;
         if paused {
@@ -397,6 +403,7 @@ impl PlayerManager {
         {
             let mut runtime = self.inner.lock();
             runtime.playing = !paused;
+            runtime.buffering = !paused;
             runtime.position_ms = start_ms;
             runtime.duration_ms = (item.duration_ms > 0).then_some(item.duration_ms);
         }
@@ -457,6 +464,7 @@ impl PlayerManager {
                 position_ms,
                 duration_ms,
                 buffered_ms,
+                underruns,
             } => {
                 {
                     let mut runtime = self.inner.lock();
@@ -469,16 +477,26 @@ impl PlayerManager {
                         "position_ms": position_ms,
                         "duration_ms": duration_ms,
                         "buffered_ms": buffered_ms,
+                        "underruns": underruns,
                     }),
                 );
             }
             EngineEvent::Playback { playing } => {
-                self.inner.lock().playing = playing;
+                {
+                    let mut runtime = self.inner.lock();
+                    runtime.playing = playing;
+                    if !playing {
+                        runtime.buffering = false;
+                    }
+                }
                 self.persist();
                 self.emit_state(app);
             }
             EngineEvent::Buffering { buffering } => {
-                self.inner.lock().buffering = buffering;
+                {
+                    let mut runtime = self.inner.lock();
+                    runtime.buffering = buffering && runtime.playing;
+                }
                 self.emit_state(app);
             }
             EngineEvent::Volume { volume } => {
@@ -487,7 +505,11 @@ impl PlayerManager {
             }
             EngineEvent::Ended => self.handle_ended(app),
             EngineEvent::Error { message } => {
-                self.inner.lock().playing = false;
+                {
+                    let mut runtime = self.inner.lock();
+                    runtime.playing = false;
+                    runtime.buffering = false;
+                }
                 let _ = app.emit(
                     "player:error",
                     serde_json::json!({ "code": "playback_error", "message": message }),

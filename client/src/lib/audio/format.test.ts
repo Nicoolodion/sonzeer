@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatBitDepth,
+  formatBitrate,
   formatBytes,
+  formatCodec,
   formatDuration,
   formatLongDuration,
+  formatSampleRate,
   qualityLabel,
   relativeTime
 } from './format';
@@ -33,6 +37,21 @@ describe('formatBytes', () => {
     expect(formatBytes(0)).toBe('0 B');
     expect(formatBytes(1024)).toBe('1.0 KB');
     expect(formatBytes(1.5 * 1024 * 1024)).toBe('1.5 MB');
+  });
+});
+
+describe('audio technical formats', () => {
+  it('formats bitrate, sample rate and bit depth', () => {
+    expect(formatBitrate(320_000)).toBe('320 kbps');
+    expect(formatBitrate(1_411_200)).toBe('1411 kbps');
+    expect(formatBitrate(null)).toBe('—');
+    expect(formatSampleRate(44_100)).toBe('44.1 kHz');
+    expect(formatSampleRate(48_000)).toBe('48 kHz');
+    expect(formatSampleRate(null)).toBe('—');
+    expect(formatBitDepth(24)).toBe('24-bit');
+    expect(formatBitDepth(null)).toBe('—');
+    expect(formatCodec('flac')).toBe('FLAC');
+    expect(formatCodec(null)).toBe('—');
   });
 });
 

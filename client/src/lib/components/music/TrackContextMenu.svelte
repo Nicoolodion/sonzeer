@@ -16,11 +16,24 @@
   } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
-  import { library, player as playerApi, playlists as playlistsApi } from '$lib/api/client';
+  import {
+    library,
+    player as playerApi,
+    playlists as playlistsApi,
+    catalog
+  } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
   import { invalidateFavorite } from '$lib/api/queries';
-  import type { Track } from '$lib/api/types';
-  import { formatDuration, qualityLabel, relativeTime } from '$lib/audio/format';
+  import type { Track, TrackDetail } from '$lib/api/types';
+  import {
+    formatBitDepth,
+    formatBitrate,
+    formatBytes,
+    formatCodec,
+    formatDuration,
+    formatSampleRate,
+    relativeTime
+  } from '$lib/audio/format';
   import { addToQueue, playTracks, toQueueItem } from '$lib/audio/playback';
   import { player } from '$lib/stores/player.svelte';
   import { profile } from '$lib/stores/profile.svelte';
@@ -55,6 +68,10 @@
   let favorite = $state(track.is_favorite);
   let busy = $state(false);
   let pickerAnchor = $state<AnchorRect | null>(null);
+  let detail = $state<TrackDetail | null>(null);
+  let detailLoading = $state(false);
+  let detailError = $state<string | null>(null);
+  const info = $derived(detail ?? track);
 
   const position = $derived.by(() => {
     if (typeof window === 'undefined') return '';
@@ -138,6 +155,20 @@
     onclose();
     void goto(path);
   }
+
+  async function openMetadata() {
+    mode = 'metadata';
+    if (detail || detailLoading) return;
+    detailLoading = true;
+    detailError = null;
+    try {
+      detail = await catalog.track(track.id);
+    } catch (error) {
+      detailError = errorMessage(error);
+    } finally {
+      detailLoading = false;
+    }
+  }
 </script>
 
 <svelte:window
@@ -169,62 +200,106 @@
         </span>
       </div>
 
-      <dl>
-        {#if track.album}
+      <div class="audio">
+        <p class="block-label">Audio</p>
+        {#if detailLoading}
+          <p class="meta-hint">Reading audio details…</p>
+        {:else if detailError}
+          <p class="meta-error">{detailError}</p>
+        {:else if !detail?.audio.length}
+          <p class="meta-hint">No audio file yet. Details appear once it is downloaded.</p>
+        {:else}
+          <div class="variants">
+            {#each detail.audio as variant (variant.id ?? `${variant.codec}-${variant.bit_depth}-${variant.sample_rate}`)}
+              <div class="variant">
+                <div class="variant-head">
+                  <span class="codec">{formatCodec(variant.codec)}</span>
+                  {#if variant.size_bytes}
+                    <span class="variant-size">{formatBytes(variant.size_bytes)}</span>
+                  {/if}
+                </div>
+                <dl class="specs">
+                  <div>
+                    <dt>Bit depth</dt>
+                    <dd>{formatBitDepth(variant.bit_depth)}</dd>
+                  </div>
+                  <div>
+                    <dt>Sample rate</dt>
+                    <dd>{formatSampleRate(variant.sample_rate)}</dd>
+                  </div>
+                  <div>
+                    <dt>Bitrate</dt>
+                    <dd>{formatBitrate(variant.bitrate_bps)}</dd>
+                  </div>
+                  {#if variant.source}
+                    <div>
+                      <dt>Source</dt>
+                      <dd>{variant.source}</dd>
+                    </div>
+                  {/if}
+                  {#if variant.scope}
+                    <div>
+                      <dt>Scope</dt>
+                      <dd>{variant.scope}</dd>
+                    </div>
+                  {/if}
+                </dl>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <dl class="facts">
+        {#if info.album}
           <div>
             <dt>Album</dt>
-            <dd>{track.album}</dd>
+            <dd>{info.album}</dd>
           </div>
         {/if}
-        {#if track.release_year}
+        {#if info.release_year}
           <div>
             <dt>Year</dt>
-            <dd>{track.release_year}</dd>
+            <dd>{info.release_year}</dd>
           </div>
         {/if}
-        {#if track.track_number}
+        {#if info.track_number}
           <div>
             <dt>Track</dt>
-            <dd>{track.track_number}</dd>
+            <dd>{info.track_number}</dd>
           </div>
         {/if}
         <div>
           <dt>Duration</dt>
-          <dd>{formatDuration(track.duration_ms)}</dd>
+          <dd>{formatDuration(info.duration_ms)}</dd>
         </div>
-        {#if track.best_quality}
-          <div>
-            <dt>Quality</dt>
-            <dd>{qualityLabel(track.best_quality)}</dd>
-          </div>
-        {/if}
         <div>
           <dt>Status</dt>
-          <dd>{track.available ? 'Available' : 'Fetching'}</dd>
+          <dd>{info.available ? 'Available' : 'Fetching'}</dd>
         </div>
         <div>
           <dt>In library</dt>
-          <dd>{track.entitled ? 'Yes' : 'No'}</dd>
+          <dd>{info.entitled ? 'Yes' : 'No'}</dd>
         </div>
         <div>
           <dt>Favorite</dt>
           <dd>{favorite ? 'Yes' : 'No'}</dd>
         </div>
-        {#if track.isrc}
+        {#if info.isrc}
           <div>
             <dt>ISRC</dt>
-            <dd class="mono">{track.isrc}</dd>
+            <dd class="mono">{info.isrc}</dd>
           </div>
         {/if}
-        {#if track.added_at}
+        {#if info.added_at}
           <div>
             <dt>Added</dt>
-            <dd>{relativeTime(track.added_at)}</dd>
+            <dd>{relativeTime(info.added_at)}</dd>
           </div>
         {/if}
         <div>
           <dt>Track ID</dt>
-          <dd class="mono">{track.id}</dd>
+          <dd class="mono">{info.id}</dd>
         </div>
       </dl>
     </div>
@@ -254,7 +329,7 @@
         <Heart size={15} fill={favorite ? 'currentColor' : 'none'} />
         {favorite ? 'Remove from favorites' : 'Add to favorites'}
       </button>
-      <button role="menuitem" onclick={() => (mode = 'metadata')}>
+      <button role="menuitem" onclick={openMetadata}>
         <Info size={15} /> See metadata
       </button>
       {#if track.album_id}
@@ -446,6 +521,76 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .audio {
+    margin: 0 4px 10px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-2);
+  }
+  .block-label {
+    margin: 0 0 8px;
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .variants {
+    display: grid;
+    gap: 8px;
+  }
+  .variant {
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+  }
+  .variant + .variant {
+    margin-top: 2px;
+  }
+  .variant-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .codec {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--text);
+  }
+  .variant-size {
+    font-size: 10.5px;
+    color: var(--text-faint);
+  }
+  .specs {
+    padding: 0;
+  }
+  .specs div {
+    grid-template-columns: 86px minmax(0, 1fr);
+    padding: 3px 0;
+    font-size: 11px;
+  }
+  .specs dt {
+    color: var(--text-faint);
+  }
+  .meta-hint,
+  .meta-error {
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .meta-hint {
+    color: var(--text-faint);
+  }
+  .meta-error {
+    color: var(--danger);
+  }
+  .facts {
+    padding-bottom: 0;
   }
   dl {
     display: grid;

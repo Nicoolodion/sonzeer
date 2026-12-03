@@ -254,6 +254,9 @@
 
 <style>
   .dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
     width: min(620px, 94vw);
     max-height: min(760px, 90vh);
     overflow: auto;

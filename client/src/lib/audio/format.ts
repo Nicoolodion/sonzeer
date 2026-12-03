@@ -25,6 +25,25 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
 }
 
+export function formatBitrate(bps: number | null | undefined): string {
+  if (!bps || bps <= 0) return '—';
+  return `${Math.round(bps / 1000)} kbps`;
+}
+
+export function formatSampleRate(hz: number | null | undefined): string {
+  if (!hz || hz <= 0) return '—';
+  const khz = hz / 1000;
+  return `${Number.isInteger(khz) ? khz : khz.toFixed(1)} kHz`;
+}
+
+export function formatBitDepth(bits: number | null | undefined): string {
+  return bits && bits > 0 ? `${bits}-bit` : '—';
+}
+
+export function formatCodec(codec: string | null | undefined): string {
+  return codec ? codec.toUpperCase() : '—';
+}
+
 export function relativeTimeMs(ms: number | null | undefined): string {
   if (!ms) return '';
   return relativeTime(new Date(ms).toISOString());

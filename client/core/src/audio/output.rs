@@ -224,14 +224,8 @@ impl AudioOutput {
     /// Push interleaved samples; returns how many were accepted. A short write
     /// means the ring buffer is full and the caller should wait.
     pub fn push(&mut self, samples: &[f32]) -> usize {
-        let mut written = 0;
-        for sample in samples {
-            if self.producer.push(*sample).is_err() {
-                break;
-            }
-            written += 1;
-        }
-        written
+        let (_, remainder) = self.producer.push_partial_slice(samples);
+        samples.len() - remainder.len()
     }
 
     /// Drop buffered audio (seek, track change). The callback drains the

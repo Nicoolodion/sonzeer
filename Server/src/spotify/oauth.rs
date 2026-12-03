@@ -405,7 +405,10 @@ pub async fn list_playlists(
                 "description": item.get("description"),
                 "public": item.get("public"),
                 "owner": item.get("owner").and_then(|o| o.get("display_name")),
-                "track_count": item.get("tracks").and_then(|t| t.get("total")),
+                "track_count": item
+                    .get("items")
+                    .and_then(|t| t.get("total"))
+                    .or_else(|| item.get("tracks").and_then(|t| t.get("total"))),
                 "snapshot_id": item.get("snapshot_id"),
                 "image": item.get("images").and_then(|i| i.as_array()).and_then(|a| a.first()).and_then(|i| i.get("url")),
             })
