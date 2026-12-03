@@ -120,15 +120,24 @@ impl FromRequestParts<AppState> for AuthUser {
                 "Access token has been revoked",
             ));
         }
-        let key = format!("api:user:{}", user.id);
-        if !state
-            .limiter
-            .check(&key, 120, std::time::Duration::from_secs(60))
-            .await
-        {
-            return Err(AppError::RateLimited {
-                retry_after_secs: 60,
-            });
+        // Audio range requests are the playback hot path: a single track can
+        // legitimately issue dozens per minute (read-ahead, seeks, skips), and
+        // multiple concurrent streams share one user id. Applying the generic
+        // API budget here used to return 429 mid-playback. The signed-token
+        // `/audio/{id}/stream` route already bypasses this extractor, so keep
+        // both streaming paths consistent and leave the limit for real API
+        // calls, auth and mutations.
+        if !is_streaming_path(parts.uri.path()) {
+            let key = format!("api:user:{}", user.id);
+            if !state
+                .limiter
+                .check(&key, 120, std::time::Duration::from_secs(60))
+                .await
+            {
+                return Err(AppError::RateLimited {
+                    retry_after_secs: 60,
+                });
+            }
         }
         if !user.is_admin()
             && crate::admin::settings::get_bool(
@@ -239,4 +248,25 @@ pub async fn rate_limit_auth(
         }
     }
     Ok(())
+}
+
+/// Range streaming is intentionally exempt from the generic per-user API
+/// budget; the server still authenticates and authorises every request.
+fn is_streaming_path(path: &str) -> bool {
+    path.ends_with("/stream")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_streaming_path;
+
+    #[test]
+    fn streaming_paths_are_exempt_from_the_api_budget() {
+        assert!(is_streaming_path("/api/v1/tracks/abc/stream"));
+        assert!(is_streaming_path("/api/v1/audio/abc/stream"));
+        assert!(is_streaming_path("/api/v1/previews/abc/stream"));
+        assert!(!is_streaming_path("/api/v1/tracks/abc"));
+        assert!(!is_streaming_path("/api/v1/tracks/abc/stream-token"));
+        assert!(!is_streaming_path("/api/v1/admin/users"));
+    }
 }

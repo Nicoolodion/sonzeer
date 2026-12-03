@@ -387,8 +387,8 @@ impl Engine {
             // keep-alive socket in the shared pool, and the next track's first
             // request waits on it until the request timeout. Dropping the
             // source drops the pool.
-            let stream_client = crate::api::build_streaming_http_client()
-                .unwrap_or_else(|_| self.client.clone());
+            let stream_client =
+                crate::api::build_streaming_http_client().unwrap_or_else(|_| self.client.clone());
             let source = HttpRangeSource::new_cancellable(
                 stream_client,
                 self.auth.clone(),
@@ -397,7 +397,11 @@ impl Engine {
                 STREAM_WINDOW_CHUNKS,
                 // If the first probe failed, do not trust the cached prefix on
                 // later attempts; fetch everything from the server.
-                if attempt == 1 { preloaded.clone() } else { None },
+                if attempt == 1 {
+                    preloaded.clone()
+                } else {
+                    None
+                },
                 self.cancel_epoch.clone(),
                 request.generation,
             );
@@ -430,7 +434,9 @@ impl Engine {
                         continue;
                     }
                     self.buffering = false;
-                    let _ = self.events.send(EngineEvent::Buffering { buffering: false });
+                    let _ = self
+                        .events
+                        .send(EngineEvent::Buffering { buffering: false });
                     let _ = self.events.send(EngineEvent::Error {
                         message: error.to_string(),
                     });
@@ -452,7 +458,11 @@ impl Engine {
                 });
             }
         }
-        let start_ms = if start_seek_failed { 0 } else { request.start_ms };
+        let start_ms = if start_seek_failed {
+            0
+        } else {
+            request.start_ms
+        };
         let output = match AudioOutput::open(Some((info.sample_rate, info.channels)), 64, 8192) {
             Ok(mut output) => {
                 output.set_volume(self.volume);
@@ -462,7 +472,9 @@ impl Engine {
             Err(error) => {
                 if !self.superseded() {
                     self.buffering = false;
-                    let _ = self.events.send(EngineEvent::Buffering { buffering: false });
+                    let _ = self
+                        .events
+                        .send(EngineEvent::Buffering { buffering: false });
                     let _ = self.events.send(EngineEvent::Error {
                         message: error.to_string(),
                     });
@@ -478,7 +490,9 @@ impl Engine {
                 Err(error) => {
                     if !self.superseded() {
                         self.buffering = false;
-                        let _ = self.events.send(EngineEvent::Buffering { buffering: false });
+                        let _ = self
+                            .events
+                            .send(EngineEvent::Buffering { buffering: false });
                         let _ = self.events.send(EngineEvent::Error {
                             message: error.to_string(),
                         });
@@ -586,10 +600,8 @@ impl Engine {
         let Some(output) = self.output.as_mut() else {
             return;
         };
-        let prefill = (output.sample_rate() as usize
-            * output.channels()
-            * START_BUFFER_MS as usize)
-            / 1000;
+        let prefill =
+            (output.sample_rate() as usize * output.channels() * START_BUFFER_MS as usize) / 1000;
         if output.queued_samples() >= prefill.max(2048) {
             output.play();
             self.output_started = true;
@@ -619,7 +631,11 @@ impl Engine {
         }
         let mut seeked = false;
         for attempt in 0..2 {
-            match self.decoder.as_mut().map(|decoder| decoder.seek(position_ms)) {
+            match self
+                .decoder
+                .as_mut()
+                .map(|decoder| decoder.seek(position_ms))
+            {
                 Some(Ok(())) => {
                     seeked = true;
                     break;
@@ -653,7 +669,9 @@ impl Engine {
             self.start_load(request);
         } else if !self.superseded() {
             self.buffering = false;
-            let _ = self.events.send(EngineEvent::Buffering { buffering: false });
+            let _ = self
+                .events
+                .send(EngineEvent::Buffering { buffering: false });
             let _ = self.events.send(EngineEvent::Error {
                 message: "seeking is not available for this stream".to_string(),
             });
@@ -672,7 +690,9 @@ impl Engine {
         self.position_ms = 0;
         self.decoded_ms = 0;
         self.media.set_playback(PlaybackStatus::Stopped);
-        let _ = self.events.send(EngineEvent::Buffering { buffering: false });
+        let _ = self
+            .events
+            .send(EngineEvent::Buffering { buffering: false });
         let _ = self.events.send(EngineEvent::Playback { playing: false });
         let _ = self.events.send(EngineEvent::Position {
             position_ms: 0,
@@ -706,13 +726,10 @@ impl Engine {
         }
         let out_rate = output.sample_rate();
         let out_channels = output.channels();
-        let target_samples = (out_rate as usize
-            * out_channels
-            * TARGET_BUFFER_MS as usize
-            / 1000)
-            .max(4096);
-        let prefill = (out_rate as usize * out_channels * START_BUFFER_MS as usize / 1000)
-            .max(2048);
+        let target_samples =
+            (out_rate as usize * out_channels * TARGET_BUFFER_MS as usize / 1000).max(4096);
+        let prefill =
+            (out_rate as usize * out_channels * START_BUFFER_MS as usize / 1000).max(2048);
         let mut ended = false;
         let mut fatal: Option<String> = None;
 
@@ -807,7 +824,9 @@ impl Engine {
             output.pause();
             self.output = Some(output);
             if !self.superseded() {
-                let _ = self.events.send(EngineEvent::Buffering { buffering: false });
+                let _ = self
+                    .events
+                    .send(EngineEvent::Buffering { buffering: false });
                 let _ = self.events.send(EngineEvent::Error { message });
                 let _ = self.events.send(EngineEvent::Playback { playing: false });
             }
@@ -821,7 +840,9 @@ impl Engine {
             output.pause();
             self.output = Some(output);
             if !self.superseded() {
-                let _ = self.events.send(EngineEvent::Buffering { buffering: false });
+                let _ = self
+                    .events
+                    .send(EngineEvent::Buffering { buffering: false });
                 let _ = self.events.send(EngineEvent::Playback { playing: false });
                 let _ = self.events.send(EngineEvent::Ended);
             }

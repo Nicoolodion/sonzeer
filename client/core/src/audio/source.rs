@@ -128,6 +128,7 @@ impl HttpRangeSource {
 
     /// Construct a source bound to a load generation. When `cancel_epoch`
     /// advances past `generation` every blocking read and fetch aborts.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_cancellable(
         client: reqwest::Client,
         auth: Arc<AuthManager>,
@@ -580,14 +581,11 @@ async fn fetch_ranges(
                     // chunks are stored; a truncated tail is discarded so it
                     // is retried instead of leaving a reader blocked.
                     let mut offset = 0usize;
-                    loop {
-                        let Some(expected) = state
-                            .window
-                            .chunk_range(index)
-                            .map(|(start, end)| (end - start + 1) as usize)
-                        else {
-                            break;
-                        };
+                    while let Some(expected) = state
+                        .window
+                        .chunk_range(index)
+                        .map(|(start, end)| (end - start + 1) as usize)
+                    {
                         if expected == 0 || offset + expected > bytes.len() {
                             break;
                         }
@@ -634,21 +632,14 @@ async fn fetch_ranges(
 }
 
 /// Turn a chunk plan into coalesced byte ranges of at most `max_chunks`.
-fn coalesce_ranges(
-    window: &ChunkWindow,
-    plan: &[u64],
-    max_chunks: u64,
-) -> Vec<(u64, u64, u64)> {
+fn coalesce_ranges(window: &ChunkWindow, plan: &[u64], max_chunks: u64) -> Vec<(u64, u64, u64)> {
     let mut ranges = Vec::new();
     let mut cursor = 0;
     while cursor < plan.len() {
         let first = plan[cursor];
         let mut last = first;
         let mut next = cursor + 1;
-        while next < plan.len()
-            && plan[next] == last + 1
-            && (last - first + 1) < max_chunks
-        {
+        while next < plan.len() && plan[next] == last + 1 && (last - first + 1) < max_chunks {
             last = plan[next];
             next += 1;
         }
@@ -941,11 +932,7 @@ mod tests {
         });
         let url = format!("http://{addr}/audio");
         let store = Arc::new(MemorySecretStore::new());
-        let auth = Arc::new(AuthManager::new(
-            Arc::new(StaticRefresher),
-            store,
-            "p1",
-        ));
+        let auth = Arc::new(AuthManager::new(Arc::new(StaticRefresher), store, "p1"));
         auth.set_session(TokenResponse {
             access_token: "test-token".into(),
             refresh_token: "r".into(),
