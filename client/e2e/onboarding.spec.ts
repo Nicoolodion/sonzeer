@@ -82,7 +82,7 @@ test('onboarding connects a server and signs in', async ({ page }) => {
   await page.getByRole('button', { name: 'Sign in' }).click();
 
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('link', { name: 'Library' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Playlists' })).toBeVisible();
 });
 
 test('connect screen renders the server form', async ({ page }) => {
