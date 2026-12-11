@@ -86,6 +86,10 @@ client ──HTTPS/JSON+SSE──> nginx ──> Axum API ──> PostgreSQL
 - **Storage keys are server-generated UUIDs**, never user titles.
 - **Provenance is honest**: `provenance` (`lossless`/`transcoded`) is separate
   from `is_lossless` (the container). A FLAC built from opus is `transcoded`.
+- **Lyrics are cache-first.** `track_lyrics` stores the best provider result
+  (including `missing`/`instrumental`), so automatic lookups run once. A
+  low-priority `fetch_lyrics` job starts after audio is playable; synced LRC
+  wins over embedded tags, plain LRCLIB and lyrics.ovh.
 
 ## Acquisition behaviour (ported from the PoC)
 

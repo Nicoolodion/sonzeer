@@ -15,7 +15,7 @@ use serde::Serialize;
 use sonzeer_core::api::ApiClient;
 use sonzeer_core::audio::{
     EngineCommand, EngineController, EngineEvent, LoadRequest, MediaCommand, MediaControls,
-    PlaybackBackend,
+    MediaMetadata, PlaybackBackend,
 };
 use sonzeer_core::error::ApiError;
 use sonzeer_core::prefs::Preferences;
@@ -59,7 +59,7 @@ pub struct PlayerManager {
 }
 
 impl PlayerManager {
-    pub fn new() -> Self {
+    pub fn new(app: &AppHandle) -> Self {
         Self {
             inner: Mutex::new(Runtime {
                 controller: None,
@@ -74,7 +74,7 @@ impl PlayerManager {
                 volume: 0.9,
                 generation: 0,
             }),
-            media: media::create(),
+            media: media::create(app),
         }
     }
 
@@ -356,6 +356,27 @@ impl PlayerManager {
         self.emit_position(app);
     }
 
+    /// Re-send metadata with artwork once the UI has warmed the cover cache.
+    /// Called after a cover is stored; harmless when the track changed.
+    pub fn refresh_media_metadata(&self, app: &AppHandle) {
+        let item = {
+            let runtime = self.inner.lock();
+            runtime.queue.current().cloned()
+        };
+        let Some(item) = item else {
+            return;
+        };
+        let cover_url = media_cover_url(app, &item.track_id);
+        self.media.set_metadata(&MediaMetadata {
+            title: item.title,
+            artist: item.artist,
+            album: item.album,
+            duration_ms: (item.duration_ms > 0).then_some(item.duration_ms),
+            cover: None,
+            cover_url,
+        });
+    }
+
     fn controller(&self) -> Option<Arc<EngineController>> {
         self.inner.lock().controller.clone()
     }
@@ -381,6 +402,7 @@ impl PlayerManager {
             return Err(ApiError::not_authenticated("No active profile"));
         };
         let url = item_stream_url(&item, &quality, &base_url)?;
+        let cover_url = media_cover_url(app, &item.track_id);
         // Supersede any load that is still probing/fetching before queueing the
         // next one. Without this a slow track blocks every later skip.
         let generation = controller.begin_load();
@@ -394,6 +416,7 @@ impl PlayerManager {
                 start_ms,
                 preview: matches!(item.source, TrackSource::Preview),
                 cover: None,
+                cover_url,
                 generation,
             }))
             .map_err(crate::error::internal)?;
@@ -615,6 +638,24 @@ fn item_stream_url(item: &QueueItem, quality: &str, base_url: &str) -> Result<St
             item.track_id
         )),
     }
+}
+
+/// Local cover file already cached for the UI. MPRIS and SMTC can only read
+/// local `file://` artwork, never the authenticated API URL.
+fn media_cover_url(app: &AppHandle, track_id: &str) -> Option<String> {
+    let state = app.try_state::<crate::state::AppState>()?;
+    let ttl = Duration::from_secs(30 * 24 * 3600);
+    // The player bar usually warms 128px, the full sheet 1024px. Accept either
+    // so the OS widget has artwork even if only one surface was mounted.
+    for size in [512u32, 128, 1024] {
+        let key = format!("track:{track_id}:{size}");
+        if let Some(info) = state.covers.lookup(&key, ttl) {
+            return url::Url::from_file_path(&info.path)
+                .ok()
+                .map(|url| url.to_string());
+        }
+    }
+    None
 }
 
 fn seeded_rng() -> impl FnMut(usize) -> usize {

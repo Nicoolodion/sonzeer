@@ -313,6 +313,8 @@ jobs:
       run:
         working-directory: .
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -358,10 +360,19 @@ jobs:
             artifacts/sonzeer-android/**/*.apk
           fail_on_unmatched_files: false
 
+      - name: Extract release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          ./scripts/release-notes.sh "$version" > release-notes.md
+          cat release-notes.md
+
       - name: Create versioned release (tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
           files: |
             sonzeer-web.zip
             artifacts/sonzeer-linux/appimage/*.AppImage
@@ -369,5 +380,4 @@ jobs:
             artifacts/sonzeer-windows/nsis/*.exe
             artifacts/sonzeer-windows/msi/*.msi
             artifacts/sonzeer-android/**/*.apk
-          generate_release_notes: true
           fail_on_unmatched_files: false

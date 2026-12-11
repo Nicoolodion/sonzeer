@@ -78,6 +78,19 @@ export const messages = {
     queueMoveUp: 'Move up',
     queueMoveDown: 'Move down'
   },
+  lyrics: {
+    title: 'Lyrics',
+    open: 'Lyrics',
+    close: 'Close lyrics',
+    refresh: 'Refresh lyrics',
+    finding: 'Finding lyrics…',
+    missing: 'No lyrics found',
+    instrumental: 'Instrumental track',
+    error: 'Could not load lyrics',
+    retry: 'Retry',
+    synced: 'Synced',
+    plain: 'Plain lyrics'
+  },
   activity: {
     title: 'Activity',
     active: 'In progress',

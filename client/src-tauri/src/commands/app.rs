@@ -29,6 +29,7 @@ pub struct Diagnostics {
     pub role: Option<String>,
     pub covers_bytes: u64,
     pub covers_limit_bytes: u64,
+    pub media_backend: String,
     pub last_event_id: Option<String>,
 }
 
@@ -76,6 +77,7 @@ pub async fn app_diagnostics(state: State<'_, AppState>) -> Result<Diagnostics, 
         role: session.as_ref().map(|s| s.profile.role.clone()),
         covers_bytes: state.covers.size_bytes(),
         covers_limit_bytes: state.covers.max_bytes(),
+        media_backend: crate::audio::media::backend_name().to_string(),
         last_event_id,
     })
 }

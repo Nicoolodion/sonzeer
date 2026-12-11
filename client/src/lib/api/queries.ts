@@ -12,6 +12,7 @@ export const qk = {
   favorites: (profileId: string) => ['favorites', profileId] as const,
   history: (profileId: string) => ['history', profileId] as const,
   track: (profileId: string, id: string) => ['track', profileId, id] as const,
+  lyrics: (profileId: string, id: string) => ['lyrics', profileId, id] as const,
   album: (profileId: string, id: string) => ['album', profileId, id] as const,
   albumTracks: (profileId: string, id: string) => ['album-tracks', profileId, id] as const,
   artist: (profileId: string, id: string) => ['artist', profileId, id] as const,
@@ -46,6 +47,11 @@ export const queries = {
   track: (profileId: string, id: string) => ({
     queryKey: qk.track(profileId, id),
     queryFn: () => catalog.track(id)
+  }),
+  lyrics: (profileId: string, id: string, enabled: boolean) => ({
+    queryKey: qk.lyrics(profileId, id),
+    queryFn: () => catalog.lyrics(id),
+    enabled
   }),
   album: (profileId: string, id: string) => ({
     queryKey: qk.album(profileId, id),
@@ -150,6 +156,9 @@ export function invalidateForJob(client: QueryClient, profileId: string, event: 
 
   if (trackId) {
     scheduleInvalidation(client, ['track', profileId, trackId]);
+    if (event.kind === 'fetch_lyrics') {
+      scheduleInvalidation(client, ['lyrics', profileId, trackId]);
+    }
   }
   if (playlistId && typeof playlistId === 'string') {
     scheduleInvalidation(client, ['playlist', profileId, playlistId]);

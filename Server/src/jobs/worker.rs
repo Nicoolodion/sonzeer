@@ -21,6 +21,19 @@ pub fn spawn_workers(state: AppState) {
         let worker_id = format!("worker-{index}-{}", Uuid::now_v7());
         tokio::spawn(async move { worker_loop(state, worker_id).await });
     }
+    // Fill lyrics for existing libraries once at startup. Fire and forget:
+    // a missing migration or provider outage must not stop the workers.
+    let lyrics_state = state.clone();
+    tokio::spawn(async move {
+        match crate::lyrics::backfill(&lyrics_state, 200).await {
+            Ok(queued) if queued > 0 => {
+                tracing::info!(queued, "queued startup lyrics backfill");
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(error = %error, "startup lyrics backfill failed"),
+        }
+    });
+
     let reaper_state = state.clone();
     tokio::spawn(async move {
         loop {
@@ -245,6 +258,7 @@ async fn dispatch(state: &AppState, job: &JobRow, kind: JobKind) -> Result<Value
                 .map_err(|e| anyhow!("semaphore: {e}"))?;
             crate::acquisition::pipeline::run_fetch(state, job).await
         }
+        JobKind::FetchLyrics => crate::lyrics::run_fetch(state, job).await,
         JobKind::PromotePreview => crate::acquisition::pipeline::promote_preview(state, job).await,
         JobKind::CleanupPreviews => {
             crate::acquisition::pipeline::cleanup_previews(state, job).await

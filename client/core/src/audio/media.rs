@@ -22,6 +22,9 @@ pub struct MediaMetadata {
     pub duration_ms: Option<u64>,
     #[serde(skip)]
     pub cover: Option<Vec<u8>>,
+    /// Local `file://` URL used by MPRIS/SMTC artwork.
+    #[serde(skip)]
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

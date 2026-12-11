@@ -230,6 +230,26 @@ pub fn document(cfg: &Config) -> Value {
         "delete",
         op("Remove from personal library", "library", true),
     );
+    add("/api/v1/tracks/{track_id}/lyrics", "get", {
+        let mut value = op("Read or queue lyrics for a track", "lyrics", true);
+        value["responses"]["200"] = json!({
+            "description": "Stored lyrics, or a queued job",
+            "content": {"application/json": {
+                "schema": {"$ref": "#/components/schemas/LyricsResponse"}
+            }}
+        });
+        value
+    });
+    add("/api/v1/tracks/{track_id}/lyrics/refresh", "post", {
+        let mut value = op("Force a fresh lyrics lookup", "lyrics", true);
+        value["responses"]["200"] = json!({
+            "description": "A new fetch is queued",
+            "content": {"application/json": {
+                "schema": {"$ref": "#/components/schemas/LyricsResponse"}
+            }}
+        });
+        value
+    });
 
     // Library
     add(
@@ -473,6 +493,35 @@ pub fn document(cfg: &Config) -> Value {
     );
 
     // Admin
+    add("/api/v1/admin/lyrics/backfill", "post", {
+        let mut value = op(
+            "Queue lyrics for ready library tracks without a cached result",
+            "admin",
+            true,
+        );
+        value["requestBody"] = json!({
+            "required": false,
+            "content": {"application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 200}
+                    }
+                }
+            }}
+        });
+        value["responses"]["200"] = json!({
+            "description": "Number of lyrics jobs queued",
+            "content": {"application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"queued": {"type": "integer"}}
+                }
+            }}
+        });
+        value
+    });
+
     for (path, method, summary) in [
         ("/api/v1/admin/users", "get", "List users"),
         ("/api/v1/admin/users", "post", "Create a user"),
@@ -539,7 +588,7 @@ pub fn document(cfg: &Config) -> Value {
         "tags": [
             {"name": "system"}, {"name": "auth"}, {"name": "catalog"},
             {"name": "library"}, {"name": "playlists"}, {"name": "acquisition"},
-            {"name": "previews"}, {"name": "jobs"}, {"name": "events"},
+            {"name": "previews"}, {"name": "lyrics"}, {"name": "jobs"}, {"name": "events"},
             {"name": "streaming"}, {"name": "spotify"}, {"name": "admin"}
         ],
         "components": {
@@ -672,6 +721,22 @@ pub fn document(cfg: &Config) -> Value {
                         "playlist_id": {"type": ["string", "null"], "format": "uuid"},
                         "data": {"type": "object"},
                         "created_at": {"type": "string", "format": "date-time"}
+                    }
+                },
+                "LyricsResponse": {
+                    "type": "object",
+                    "required": ["track_id", "status", "synced"],
+                    "properties": {
+                        "track_id": {"type": "string", "format": "uuid"},
+                        "status": {"type": "string",
+                            "enum": ["available", "queued", "missing", "instrumental"]},
+                        "synced": {"type": "boolean"},
+                        "provider": {"type": ["string", "null"]},
+                        "lrc": {"type": ["string", "null"]},
+                        "plain": {"type": ["string", "null"]},
+                        "score": {"type": ["number", "null"]},
+                        "fetched_at": {"type": ["string", "null"], "format": "date-time"},
+                        "job_id": {"type": ["string", "null"], "format": "uuid"}
                     }
                 },
                 "ListResponse": {

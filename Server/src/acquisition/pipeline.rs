@@ -739,6 +739,13 @@ async fn run_fetch_inner(
         }
     }
 
+    // Lyrics are a best-effort follow-up. A failure here (or while the job
+    // runs later) must never turn a successful audio acquisition into a
+    // failed fetch.
+    if let Err(error) = crate::lyrics::enqueue_for_track(state, track_id, false).await {
+        tracing::warn!(track_id = %track_id, error = %error, "cannot enqueue lyrics after audio filing");
+    }
+
     reporter
         .state(
             "succeeded",
@@ -1491,6 +1498,14 @@ pub async fn promote_preview(state: &AppState, job: &JobRow) -> Result<Value> {
     .bind(playlist_id)
     .execute(&state.db)
     .await?;
+
+    if let Err(error) = crate::lyrics::enqueue_for_track(state, preview.track_id, false).await {
+        tracing::warn!(
+            track_id = %preview.track_id,
+            error = %error,
+            "cannot enqueue lyrics after preview promotion"
+        );
+    }
 
     events::emit(
         &state.db,

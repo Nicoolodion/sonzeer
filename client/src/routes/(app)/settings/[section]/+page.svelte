@@ -470,6 +470,7 @@
           Server: {diagnostics?.server_url ?? 'none'}
           {diagnostics?.server_version ? `v${diagnostics.server_version}` : ''}
         </p>
+        <p class="hint">Desktop media: {diagnostics?.media_backend ?? 'unknown'}</p>
         <p class="hint mono">Logs: {diagnostics?.info.logs_dir ?? ''}</p>
         <p class="hint mono">Config: {diagnostics?.info.config_dir ?? ''}</p>
       </div>

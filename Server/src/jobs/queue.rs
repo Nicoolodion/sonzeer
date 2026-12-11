@@ -409,6 +409,7 @@ pub async fn cleanup_old(db: &PgPool, days: i64) -> Result<i64, AppError> {
 pub fn lease_seconds(kind: JobKind) -> i64 {
     match kind {
         JobKind::FetchAudio | JobKind::FetchPreview | JobKind::RecheckLossless => 900,
+        JobKind::FetchLyrics => 300,
         JobKind::ImportSpotifyPlaylist
         | JobKind::SyncSpotifyPlaylist
         | JobKind::PushSpotifyPlaylist => 600,

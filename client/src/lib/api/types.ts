@@ -290,6 +290,20 @@ export interface QueueItem {
   is_favorite: boolean;
 }
 
+export type LyricsStatus = 'available' | 'queued' | 'missing' | 'instrumental';
+
+export interface TrackLyrics {
+  track_id: string;
+  status: LyricsStatus;
+  synced: boolean;
+  provider: string | null;
+  lrc: string | null;
+  plain: string | null;
+  score: number | null;
+  fetched_at: string | null;
+  job_id: string | null;
+}
+
 export type RepeatMode = 'off' | 'all' | 'one';
 
 export interface PlayerSnapshot {
@@ -345,6 +359,7 @@ export interface Diagnostics {
   role?: string | null;
   covers_bytes: number;
   covers_limit_bytes: number;
+  media_backend?: string;
   last_event_id?: string | null;
 }
 

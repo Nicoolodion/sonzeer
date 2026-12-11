@@ -63,6 +63,8 @@ pub struct LoadRequest {
     pub start_ms: u64,
     pub preview: bool,
     pub cover: Option<Vec<u8>>,
+    /// `file://` URL for OS media controls (MPRIS/SMTC artwork).
+    pub cover_url: Option<String>,
     /// Monotonic load id. The engine drops a request whose id is older than
     /// the current cancel epoch, so a burst of skips does not block on stale
     /// probes.
@@ -217,6 +219,7 @@ struct Engine {
     decoded_ms: u64,
     duration_ms: Option<u64>,
     last_emit: Instant,
+    last_media_position: Instant,
     preloads: PreloadCache,
     cancel_epoch: Arc<AtomicU64>,
     load_generation: u64,
@@ -253,6 +256,7 @@ impl Engine {
             decoded_ms: 0,
             duration_ms: None,
             last_emit: Instant::now(),
+            last_media_position: Instant::now() - Duration::from_secs(2),
             preloads: PreloadCache::new(),
             cancel_epoch,
             load_generation: 0,
@@ -517,6 +521,7 @@ impl Engine {
             album: request.album,
             duration_ms: request.duration_ms,
             cover: request.cover,
+            cover_url: request.cover_url,
         });
         self.media.set_playback(PlaybackStatus::Playing);
         let _ = self.events.send(EngineEvent::Loaded {
@@ -620,6 +625,7 @@ impl Engine {
             output.pause();
             self.playing = false;
             self.media.set_playback(PlaybackStatus::Paused);
+            self.media.set_position(self.position_ms);
             let _ = self.events.send(EngineEvent::Playback { playing: false });
             self.emit_position();
         }
@@ -658,6 +664,7 @@ impl Engine {
         if seeked {
             self.position_ms = position_ms;
             self.decoded_ms = position_ms;
+            self.media.set_position(self.position_ms);
             self.emit_position();
             return;
         }
@@ -874,7 +881,12 @@ impl Engine {
 
     fn emit_position(&mut self) {
         self.last_emit = Instant::now();
-        self.media.set_position(self.position_ms);
+        // MPRIS/SMTC clients interpolate between updates; 4 updates per second
+        // are wasted D-Bus traffic. Seek/pause call set_position directly.
+        if self.last_media_position.elapsed() >= Duration::from_secs(1) {
+            self.last_media_position = Instant::now();
+            self.media.set_position(self.position_ms);
+        }
         let buffered_ms = self
             .output
             .as_ref()
@@ -980,6 +992,7 @@ mod tests {
             start_ms: 1000,
             preview: false,
             cover: None,
+            cover_url: None,
             generation: 0,
         };
         let copy = request.clone();

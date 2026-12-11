@@ -4,6 +4,7 @@
     Heart,
     ListMusic,
     Maximize2,
+    Mic2,
     Pause,
     Play,
     Repeat,
@@ -96,6 +97,20 @@
 
   async function toggleShuffle() {
     await playerApi.toggleShuffle().catch((error) => toast.error(errorMessage(error)));
+  }
+
+  function toggleQueue() {
+    ui.queueOpen = !ui.queueOpen;
+    if (ui.queueOpen) ui.lyricsOpen = false;
+  }
+
+  function toggleLyrics() {
+    if (!item) return;
+    ui.lyricsOpen = !ui.lyricsOpen;
+    if (ui.lyricsOpen) {
+      ui.queueOpen = false;
+      ui.nowPlayingOpen = false;
+    }
   }
 
   async function cycleRepeat() {
@@ -246,9 +261,21 @@
       </div>
       <button
         class="icon"
+        class:on={ui.lyricsOpen}
+        onclick={toggleLyrics}
+        disabled={!item}
+        aria-label="Lyrics"
+        aria-pressed={ui.lyricsOpen}
+        title="Lyrics"
+      >
+        <Mic2 size={16} />
+      </button>
+      <button
+        class="icon"
         class:on={ui.queueOpen}
-        onclick={() => (ui.queueOpen = !ui.queueOpen)}
+        onclick={toggleQueue}
         aria-label="Queue"
+        aria-pressed={ui.queueOpen}
       >
         <ListMusic size={16} />
       </button>
@@ -364,9 +391,13 @@
     color: var(--text-muted);
     cursor: pointer;
   }
-  .icon:hover {
+  .icon:hover:not(:disabled) {
     color: var(--text);
     background: var(--surface-2);
+  }
+  .icon:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .icon.on {
     color: var(--accent);

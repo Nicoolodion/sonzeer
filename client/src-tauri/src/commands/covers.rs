@@ -33,6 +33,7 @@ fn cover_ttl(kind: &str) -> Duration {
 #[tauri::command]
 pub async fn cover_cache(
     state: State<'_, AppState>,
+    app: tauri::AppHandle,
     kind: String,
     id: Option<String>,
     url: Option<String>,
@@ -80,6 +81,11 @@ pub async fn cover_cache(
         .map_err(|e| ApiError::new(0, "cover_error", "Cover cache", e.to_string()))?;
     if let Err(e) = state.covers.remember(&key, &info) {
         tracing::warn!(error = %e, "cannot record cover cache key");
+    }
+    if kind == "track" {
+        // The OS media widget can only read local artwork. Push it as soon as
+        // the player bar (or sheet) has fetched the current track cover.
+        state.player.refresh_media_metadata(&app);
     }
     Ok(info)
 }

@@ -65,7 +65,7 @@ impl AppState {
             covers,
             session: RwLock::new(None),
             sse_stop: Mutex::new(None),
-            player: Arc::new(PlayerManager::new()),
+            player: Arc::new(PlayerManager::new(app)),
         })
     }
 

@@ -32,7 +32,8 @@ import type {
   SpotifyPlaylist,
   SpotifyStatus,
   Track,
-  TrackDetail
+  TrackDetail,
+  TrackLyrics
 } from './types';
 
 export interface ApiResponse<T> {
@@ -170,6 +171,8 @@ export const catalog = {
     }),
   tracks: (query: Query = {}) => get<ListResponse<Track>>('/api/v1/tracks', query),
   track: (id: string) => get<TrackDetail>(`/api/v1/tracks/${id}`),
+  lyrics: (id: string) => get<TrackLyrics>(`/api/v1/tracks/${id}/lyrics`),
+  refreshLyrics: (id: string) => post<TrackLyrics>(`/api/v1/tracks/${id}/lyrics/refresh`),
   albums: (query: Query = {}) => get<ListResponse<Album>>('/api/v1/albums', query),
   album: (id: string) => get<Album>(`/api/v1/albums/${id}`),
   albumTracks: (id: string, query: Query = {}) =>

@@ -28,3 +28,6 @@ data/
 # OS/editor noise
 .DS_Store
 *.log
+
+# Python bytecode
+__pycache__/

@@ -16,6 +16,7 @@ mod error;
 mod fuzzy;
 mod jobs;
 mod library;
+mod lyrics;
 mod openapi;
 mod playlists;
 mod previews;

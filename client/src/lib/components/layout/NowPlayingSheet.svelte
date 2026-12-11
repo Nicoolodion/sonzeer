@@ -3,6 +3,7 @@
   import {
     ChevronDown,
     Heart,
+    Mic2,
     Pause,
     Play,
     Repeat,
@@ -74,6 +75,12 @@
       .setRepeat(order[(order.indexOf(player.repeat) + 1) % 3])
       .catch((error) => toast.error(errorMessage(error)));
   }
+
+  function openLyrics() {
+    ui.lyricsOpen = true;
+    ui.queueOpen = false;
+    ui.nowPlayingOpen = false;
+  }
 </script>
 
 {#if ui.nowPlayingOpen && player.item}
@@ -84,14 +91,19 @@
         ><ChevronDown size={22} /></button
       >
       <p class="label">Now playing</p>
-      <button
-        class="icon heart"
-        class:on={favorited}
-        onclick={toggleFavorite}
-        aria-label="Favorite"
-      >
-        <Heart size={17} fill={favorited ? 'currentColor' : 'none'} />
-      </button>
+      <div class="head-actions">
+        <button class="icon" onclick={openLyrics} aria-label="Lyrics" aria-pressed={ui.lyricsOpen}>
+          <Mic2 size={17} />
+        </button>
+        <button
+          class="icon heart"
+          class:on={favorited}
+          onclick={toggleFavorite}
+          aria-label="Favorite"
+        >
+          <Heart size={17} fill={favorited ? 'currentColor' : 'none'} />
+        </button>
+      </div>
     </header>
 
     <div class="art">
@@ -204,6 +216,11 @@
     text-transform: uppercase;
     letter-spacing: 0.2em;
     color: var(--text-muted);
+  }
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
   }
   .icon {
     width: 38px;

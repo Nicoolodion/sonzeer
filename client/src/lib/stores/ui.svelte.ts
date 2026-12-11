@@ -16,6 +16,7 @@ class UIStore {
   mobileNav = $state(false);
   nowPlayingOpen = $state(false);
   queueOpen = $state(false);
+  lyricsOpen = $state(false);
   activityOpen = $state(false);
   commandOpen = $state(false);
   ready = $state(false);

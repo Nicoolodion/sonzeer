@@ -4,12 +4,14 @@
 
   import ActivityDrawer from '$lib/components/activity/ActivityDrawer.svelte';
   import CommandPalette from '$lib/components/layout/CommandPalette.svelte';
+  import LyricsPanel from '$lib/components/layout/LyricsPanel.svelte';
   import MobileNav from '$lib/components/layout/MobileNav.svelte';
   import NowPlayingSheet from '$lib/components/layout/NowPlayingSheet.svelte';
   import PlayerBar from '$lib/components/layout/PlayerBar.svelte';
   import QueuePanel from '$lib/components/layout/QueuePanel.svelte';
   import Sidebar from '$lib/components/layout/Sidebar.svelte';
   import TopBar from '$lib/components/layout/TopBar.svelte';
+  import { player } from '$lib/stores/player.svelte';
   import { profile } from '$lib/stores/profile.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { ui } from '$lib/stores/ui.svelte';
@@ -54,6 +56,25 @@
         ui.nowPlayingOpen = false;
         ui.queueOpen = false;
         ui.activityOpen = false;
+        ui.lyricsOpen = false;
+      }
+      if (
+        !event.repeat &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        (event.key === 'l' || event.key === 'L')
+      ) {
+        const inControl = target?.closest?.(
+          'button, a, [role="button"], [role="menuitem"], [contenteditable="true"]'
+        );
+        if (inControl || !player.item) return;
+        event.preventDefault();
+        ui.lyricsOpen = !ui.lyricsOpen;
+        if (ui.lyricsOpen) {
+          ui.queueOpen = false;
+          ui.nowPlayingOpen = false;
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -78,6 +99,7 @@
       <PlayerBar />
     </div>
     <QueuePanel />
+    <LyricsPanel />
     <ActivityDrawer />
     <NowPlayingSheet />
     <MobileNav />

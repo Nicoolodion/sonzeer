@@ -26,6 +26,7 @@ use crate::catalog;
 use crate::error::{AppError, REQUEST_ID};
 use crate::jobs;
 use crate::library;
+use crate::lyrics;
 use crate::openapi;
 use crate::playlists;
 use crate::previews;
@@ -203,6 +204,7 @@ pub fn build(state: AppState) -> Router {
     let api = Router::new()
         .merge(auth::routes::routes())
         .merge(catalog::routes::routes())
+        .merge(lyrics::routes())
         .merge(library::routes::routes())
         .merge(playlists::routes::routes())
         .merge(spotify::oauth::routes())

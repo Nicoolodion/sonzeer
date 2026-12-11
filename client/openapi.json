@@ -181,6 +181,70 @@
         },
         "type": "object"
       },
+      "LyricsResponse": {
+        "properties": {
+          "fetched_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lrc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plain": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "available",
+              "queued",
+              "missing",
+              "instrumental"
+            ],
+            "type": "string"
+          },
+          "synced": {
+            "type": "boolean"
+          },
+          "track_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "track_id",
+          "status",
+          "synced"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "properties": {
           "code": {
@@ -457,7 +521,7 @@
       "name": "MIT"
     },
     "title": "Sonzeer API",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -564,6 +628,72 @@
           }
         ],
         "summary": "Reconcile disk with the database",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/lyrics/backfill": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "limit": {
+                    "default": 200,
+                    "maximum": 500,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "queued": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Number of lyrics jobs queued"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Queue lyrics for ready library tracks without a cached result",
         "tags": [
           "admin"
         ]
@@ -3660,6 +3790,92 @@
         ]
       }
     },
+    "/api/v1/tracks/{track_id}/lyrics": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsResponse"
+                }
+              }
+            },
+            "description": "Stored lyrics, or a queued job"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read or queue lyrics for a track",
+        "tags": [
+          "lyrics"
+        ]
+      }
+    },
+    "/api/v1/tracks/{track_id}/lyrics/refresh": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsResponse"
+                }
+              }
+            },
+            "description": "A new fetch is queued"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Force a fresh lyrics lookup",
+        "tags": [
+          "lyrics"
+        ]
+      }
+    },
     "/api/v1/tracks/{track_id}/preview": {
       "post": {
         "responses": {
@@ -3929,6 +4145,9 @@
     },
     {
       "name": "previews"
+    },
+    {
+      "name": "lyrics"
     },
     {
       "name": "jobs"
