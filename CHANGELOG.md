@@ -4,6 +4,33 @@ All notable changes to Sonzeer are documented here. The release workflow
 publishes the section matching the current `client/package.json` version as the
 GitHub release body, so every release must add a `## [x.y.z]` section first.
 
+## [0.5.3] - 2026-12-11
+
+### Mobile
+
+- Added safe-area handling so top controls no longer sit under the status bar
+  or notch, and enlarged mobile touch targets.
+- Reworked the mobile now-playing lyrics view: the lyrics button sits beside
+  repeat, a compact cover/title/artist/duration header stays visible, and
+  lyrics scroll beneath it while controls remain accessible.
+- Added a live progress bar to the bottom mini player.
+- Replaced the Library tab with Playlists; Library is pinned on the playlists
+  page and `/library` still works.
+- Android back now navigates through SPA history and exits only at the root.
+
+### Playback and OS media
+
+- Fixed pause/unpause getting stuck because `output_started` prevented the
+  output stream from being resumed.
+- Fixed desktop media commands being starved while playing: MPRIS/SMTC
+  commands are now drained on every event-loop iteration instead of only on
+  idle timeout.
+- Improved desktop metadata/position/artwork updates and Windows SMTC artwork
+  handling.
+- Added an Android MediaSession with notification/lock-screen metadata,
+  artwork, timeline updates and media-button control.
+- Added regression tests for pause/resume and prefill behavior.
+
 ## [0.5.2] - 2026-12-11
 
 ### Fixed

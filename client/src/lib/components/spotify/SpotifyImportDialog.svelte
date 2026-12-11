@@ -258,11 +258,15 @@
     inset: 0;
     margin: auto;
     width: min(620px, 94vw);
-    max-height: min(760px, 90vh);
+    max-height: min(
+      760px,
+      calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px)
+    );
     overflow: auto;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    padding: 20px;
+    padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+      max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
     color: var(--text);
     background: var(--surface-1);
     box-shadow: var(--shadow-2);

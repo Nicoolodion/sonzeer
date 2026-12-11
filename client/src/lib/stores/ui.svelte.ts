@@ -14,6 +14,7 @@ class UIStore {
   systemDark = $state(true);
   sidebarOpen = $state(true);
   mobileNav = $state(false);
+  mobile = $state(false);
   nowPlayingOpen = $state(false);
   queueOpen = $state(false);
   lyricsOpen = $state(false);

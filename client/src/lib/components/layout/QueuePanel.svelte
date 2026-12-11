@@ -208,9 +208,9 @@
     cursor: pointer;
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
+    width: 44px;
+    height: 44px;
+    border-radius: 9px;
   }
   .icon:hover {
     background: var(--surface-2);
@@ -330,5 +330,23 @@
     padding: 24px 16px;
     color: var(--text-faint);
     font-size: 13px;
+  }
+  @media (max-width: 900px) {
+    .queue {
+      top: 0;
+      bottom: 0;
+      width: min(400px, 100%);
+    }
+    header {
+      padding-top: calc(16px + env(safe-area-inset-top));
+      padding-left: max(16px, env(safe-area-inset-left));
+      padding-right: max(16px, env(safe-area-inset-right));
+    }
+    ol {
+      padding-bottom: calc(8px + env(safe-area-inset-bottom));
+    }
+    .empty {
+      padding-bottom: calc(24px + env(safe-area-inset-bottom));
+    }
   }
 </style>

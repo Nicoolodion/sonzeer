@@ -4295,7 +4295,7 @@ dependencies = [
 
 [[package]]
 name = "sonzeer-client"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4311,6 +4311,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-deep-link",
+ "tauri-plugin-media-session",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
@@ -4326,7 +4327,7 @@ dependencies = [
 
 [[package]]
 name = "sonzeer-core"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4887,6 +4888,15 @@ dependencies = [
  "url",
  "windows-registry",
  "windows-result 0.4.1",
+]
+
+[[package]]
+name = "tauri-plugin-media-session"
+version = "0.2.4"
+dependencies = [
+ "serde",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

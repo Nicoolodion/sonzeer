@@ -404,9 +404,9 @@
     border: 0;
     color: var(--text-muted);
     cursor: pointer;
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
+    width: 44px;
+    height: 44px;
+    border-radius: 9px;
     display: grid;
     place-items: center;
   }
@@ -655,5 +655,20 @@
     margin: 0;
     font-size: 11px;
     color: var(--text-faint);
+  }
+  @media (max-width: 900px) {
+    .drawer {
+      top: 0;
+      bottom: 0;
+      width: min(400px, 100%);
+    }
+    .drawer-head {
+      padding-top: calc(16px + env(safe-area-inset-top));
+      padding-left: max(16px, env(safe-area-inset-left));
+      padding-right: max(16px, env(safe-area-inset-right));
+    }
+    .body {
+      padding-bottom: calc(26px + env(safe-area-inset-bottom));
+    }
   }
 </style>

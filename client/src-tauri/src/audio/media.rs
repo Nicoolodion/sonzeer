@@ -81,10 +81,12 @@ impl SouvlakiControls {
         let position_ms = Arc::new(AtomicU64::new(0));
         let thread_playing = playing.clone();
         let thread_position = position_ms.clone();
-        std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("sonzeer-media-controls".to_string())
             .spawn(move || run_souvlaki(rx, command_tx, thread_playing, thread_position, hwnd))
-            .ok();
+        {
+            tracing::error!(%error, "cannot start OS media controls thread");
+        }
         Self {
             tx,
             incoming: Mutex::new(command_rx),
@@ -178,7 +180,11 @@ fn run_souvlaki(
     let mut controls = match souvlaki::MediaControls::new(config) {
         Ok(controls) => controls,
         Err(error) => {
-            tracing::warn!(%error, "media controls unavailable");
+            tracing::error!(
+                %error,
+                hwnd = hwnd.is_some(),
+                "cannot create OS media controls"
+            );
             while let Ok(message) = rx.recv() {
                 if matches!(message, Message::Shutdown) {
                     break;
@@ -221,26 +227,65 @@ fn run_souvlaki(
             let _ = command_sender.send(command);
         }
     }) {
-        tracing::warn!(%error, "cannot attach media controls");
+        // Without a handler the service would keep accepting messages but the
+        // OS could never control playback. Log once and stop feeding it.
+        tracing::error!(%error, "cannot attach OS media controls");
+        while let Ok(message) = rx.recv() {
+            if matches!(message, Message::Shutdown) {
+                break;
+            }
+        }
+        return;
     }
+    tracing::info!(
+        hwnd = hwnd.is_some(),
+        backend = backend_name(),
+        "OS media controls attached"
+    );
+
+    // MPRIS/SMTC clients interpolate between updates, but a handful of
+    // consumers (Bluetooth stacks, some shells) poll Position. Cap position
+    // refreshes at ~1 Hz and never repeat the same playback status more often.
+    let mut last_status: Option<PlaybackStatus> = None;
+    let mut last_sent_position: Option<u64> = None;
+    let mut last_position_sent = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(2))
+        .unwrap_or_else(std::time::Instant::now);
 
     while let Ok(message) = rx.recv() {
         match message {
             Message::Shutdown => break,
             Message::Metadata(metadata) => {
+                #[cfg(target_os = "windows")]
+                let normalized_cover = metadata.cover_url.as_deref().and_then(normalize_cover_url);
+                #[cfg(target_os = "windows")]
+                let cover_url = normalized_cover.as_deref();
+                #[cfg(not(target_os = "windows"))]
+                let cover_url = metadata.cover_url.as_deref();
                 let payload = souvlaki::MediaMetadata {
                     title: Some(&metadata.title),
                     artist: Some(&metadata.artist),
                     album: Some(&metadata.album),
                     duration: metadata.duration_ms.map(std::time::Duration::from_millis),
-                    cover_url: metadata.cover_url.as_deref(),
+                    cover_url,
                 };
                 if let Err(error) = controls.set_metadata(payload) {
-                    tracing::debug!(%error, "set_metadata failed");
+                    tracing::warn!(%error, "cannot update OS media metadata");
                 }
             }
             Message::Playback(status, position_ms) => {
                 playing.store(status == PlaybackStatus::Playing, Ordering::Relaxed);
+                let status_changed = last_status != Some(status);
+                let unchanged = !status_changed && last_sent_position == Some(position_ms);
+                let throttled = status == PlaybackStatus::Playing
+                    && !status_changed
+                    && last_position_sent.elapsed() < std::time::Duration::from_millis(900);
+                if unchanged || throttled {
+                    continue;
+                }
+                last_status = Some(status);
+                last_sent_position = Some(position_ms);
+                last_position_sent = std::time::Instant::now();
                 let playback = match status {
                     PlaybackStatus::Stopped => souvlaki::MediaPlayback::Stopped,
                     PlaybackStatus::Paused => souvlaki::MediaPlayback::Paused {
@@ -255,9 +300,23 @@ fn run_souvlaki(
                     },
                 };
                 if let Err(error) = controls.set_playback(playback) {
-                    tracing::debug!(%error, "set_playback failed");
+                    tracing::warn!(%error, "cannot update OS media playback status");
                 }
             }
         }
     }
+}
+
+/// souvlaki strips the literal `file://` prefix before passing the artwork URL
+/// to `GetFileFromPathAsync`. A normal `file:///C:/...` URL therefore reaches
+/// Windows as `/C:/...`, which is not a valid path and leaves the SMTC overlay
+/// without a thumbnail. Hand it `file://C:/...` so the stripped remainder is
+/// the real Windows path.
+#[cfg(target_os = "windows")]
+fn normalize_cover_url(url: &str) -> Option<String> {
+    if !url.starts_with("file://") {
+        return Some(url.to_string());
+    }
+    let path = url::Url::parse(url).ok()?.to_file_path().ok()?;
+    Some(format!("file://{}", path.display()))
 }

@@ -2,7 +2,7 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { createQuery } from '@tanstack/svelte-query';
-  import { Compass, Heart, Home, ListMusic, Plus, Search, Settings, Shield } from 'lucide-svelte';
+  import { Heart, Home, ListMusic, Plus, Search, Settings, Shield } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
   import { errorMessage } from '$lib/api/errors';
@@ -25,14 +25,21 @@
   const nav = [
     { href: '/', label: t('nav.home'), icon: Home },
     { href: '/search', label: t('nav.search'), icon: Search },
-    { href: '/library', label: t('nav.library'), icon: Compass },
-    { href: '/favorites', label: t('nav.favorites'), icon: Heart },
-    { href: '/playlists', label: t('nav.playlists'), icon: ListMusic }
+    { href: '/playlists', label: t('nav.playlists'), icon: ListMusic },
+    { href: '/favorites', label: t('nav.favorites'), icon: Heart }
   ];
 
   function isActive(href: string): boolean {
     const path = page.url.pathname;
     if (href === '/') return path === '/';
+    if (href === '/playlists') {
+      return (
+        path === '/playlists' ||
+        path.startsWith('/playlists/') ||
+        path === '/library' ||
+        path.startsWith('/library/')
+      );
+    }
     return path === href || path.startsWith(`${href}/`);
   }
 
@@ -267,9 +274,12 @@
   .dialog {
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    padding: 20px;
+    padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+      max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
     color: var(--text);
     width: min(360px, 92vw);
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+    overflow: auto;
     box-shadow: var(--shadow-2);
   }
   .dialog::backdrop {

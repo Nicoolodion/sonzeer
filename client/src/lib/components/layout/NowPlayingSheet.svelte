@@ -3,6 +3,7 @@
   import {
     ChevronDown,
     Heart,
+    ListMusic,
     Mic2,
     Pause,
     Play,
@@ -22,6 +23,7 @@
   import { profile } from '$lib/stores/profile.svelte';
   import { ui } from '$lib/stores/ui.svelte';
   import Cover from '$lib/components/music/Cover.svelte';
+  import LyricsView from '$lib/components/layout/LyricsView.svelte';
 
   const queryClient = useQueryClient();
   let dragging = $state(false);
@@ -31,6 +33,7 @@
   const position = $derived(dragging ? dragValue : player.position);
   const duration = $derived(player.duration ?? player.item?.duration_ms ?? 0);
   const progress = $derived(duration > 0 ? (position / duration) * 100 : 0);
+  const lyricsMode = $derived(ui.mobile && ui.lyricsOpen);
 
   async function toggle() {
     await playerApi.toggle().catch((error) => toast.error(errorMessage(error)));
@@ -76,24 +79,50 @@
       .catch((error) => toast.error(errorMessage(error)));
   }
 
-  function openLyrics() {
-    ui.lyricsOpen = true;
-    ui.queueOpen = false;
+  function closeSheet() {
     ui.nowPlayingOpen = false;
+    if (ui.mobile) ui.lyricsOpen = false;
+  }
+
+  function toggleLyrics() {
+    const next = !ui.lyricsOpen;
+    ui.lyricsOpen = next;
+    ui.queueOpen = false;
+    if (next && !ui.mobile) ui.nowPlayingOpen = false;
+  }
+
+  function toggleQueue() {
+    const next = !ui.queueOpen;
+    ui.queueOpen = next;
+    if (next) {
+      ui.lyricsOpen = false;
+      ui.nowPlayingOpen = false;
+    }
   }
 </script>
 
 {#if ui.nowPlayingOpen && player.item}
-  <div class="sheet" role="dialog" aria-modal="true" aria-label="Now playing">
+  <div
+    class="sheet"
+    class:lyrics-mode={lyricsMode}
+    role="dialog"
+    aria-modal="true"
+    aria-label="Now playing"
+  >
     <div class="ambient" aria-hidden="true"></div>
     <header>
-      <button class="icon" onclick={() => (ui.nowPlayingOpen = false)} aria-label="Close"
-        ><ChevronDown size={22} /></button
+      <button class="icon" onclick={closeSheet} aria-label="Close"><ChevronDown size={22} /></button
       >
       <p class="label">Now playing</p>
       <div class="head-actions">
-        <button class="icon" onclick={openLyrics} aria-label="Lyrics" aria-pressed={ui.lyricsOpen}>
-          <Mic2 size={17} />
+        <button
+          class="icon"
+          class:on={ui.queueOpen}
+          onclick={toggleQueue}
+          aria-label="Queue"
+          aria-pressed={ui.queueOpen}
+        >
+          <ListMusic size={19} />
         </button>
         <button
           class="icon heart"
@@ -101,54 +130,76 @@
           onclick={toggleFavorite}
           aria-label="Favorite"
         >
-          <Heart size={17} fill={favorited ? 'currentColor' : 'none'} />
+          <Heart size={19} fill={favorited ? 'currentColor' : 'none'} />
         </button>
       </div>
     </header>
 
-    <div class="art">
-      <Cover
-        kind="track"
-        id={player.item.track_id}
-        size={1024}
-        alt={player.item.title}
-        radius="var(--radius-lg)"
-      />
-    </div>
-
-    <div class="meta">
-      <h2 class="editorial">{player.item.title}</h2>
-      <p>{player.item.artist || 'Unknown artist'}</p>
-      {#if player.item.album}<p class="album">{player.item.album}</p>{/if}
-      {#if player.item.quality}
-        <p class="quality">{qualityLabel(player.item.quality)}</p>
-      {:else if player.item.source === 'preview'}
-        <p class="quality">Preview</p>
-      {/if}
-    </div>
-
-    <div class="timeline">
-      <div class="track">
-        <div class="fill" style={`width:${progress}%`}></div>
-        <input
-          type="range"
-          min="0"
-          max={duration || 1}
-          value={position}
-          onpointerdown={() => {
-            dragging = true;
-            dragValue = player.position;
-          }}
-          oninput={(event) => (dragValue = Number((event.target as HTMLInputElement).value))}
-          onchange={seek}
-          aria-label="Seek"
+    {#if lyricsMode}
+      <div class="compact">
+        <div class="compact-art">
+          <Cover
+            kind="track"
+            id={player.item.track_id}
+            size={128}
+            alt={player.item.title}
+            radius="8px"
+          />
+        </div>
+        <div class="compact-meta">
+          <p class="compact-title">{player.item.title}</p>
+          <p class="compact-artist">{player.item.artist || 'Unknown artist'}</p>
+        </div>
+        <span class="compact-duration tabular">{formatDuration(duration)}</span>
+      </div>
+      <div class="lyrics-inline">
+        <LyricsView variant="inline" onclose={closeSheet} />
+      </div>
+    {:else}
+      <div class="art">
+        <Cover
+          kind="track"
+          id={player.item.track_id}
+          size={1024}
+          alt={player.item.title}
+          radius="var(--radius-lg)"
         />
       </div>
-      <div class="times">
-        <span class="tabular">{formatDuration(position)}</span>
-        <span class="tabular">{formatDuration(duration)}</span>
+
+      <div class="meta">
+        <h2 class="editorial">{player.item.title}</h2>
+        <p>{player.item.artist || 'Unknown artist'}</p>
+        {#if player.item.album}<p class="album">{player.item.album}</p>{/if}
+        {#if player.item.quality}
+          <p class="quality">{qualityLabel(player.item.quality)}</p>
+        {:else if player.item.source === 'preview'}
+          <p class="quality">Preview</p>
+        {/if}
       </div>
-    </div>
+
+      <div class="timeline">
+        <div class="track">
+          <div class="fill" style={`width:${progress}%`}></div>
+          <input
+            type="range"
+            min="0"
+            max={duration || 1}
+            value={position}
+            onpointerdown={() => {
+              dragging = true;
+              dragValue = player.position;
+            }}
+            oninput={(event) => (dragValue = Number((event.target as HTMLInputElement).value))}
+            onchange={seek}
+            aria-label="Seek"
+          />
+        </div>
+        <div class="times">
+          <span class="tabular">{formatDuration(position)}</span>
+          <span class="tabular">{formatDuration(duration)}</span>
+        </div>
+      </div>
+    {/if}
 
     <div class="controls">
       <button class="icon" class:on={player.shuffle} onclick={toggleShuffle} aria-label="Shuffle">
@@ -172,6 +223,15 @@
       >
         {#if player.repeat === 'one'}<Repeat1 size={18} />{:else}<Repeat size={18} />{/if}
       </button>
+      <button
+        class="icon"
+        class:on={ui.lyricsOpen}
+        onclick={toggleLyrics}
+        aria-label="Lyrics"
+        aria-pressed={ui.lyricsOpen}
+      >
+        <Mic2 size={18} />
+      </button>
     </div>
   </div>
 {/if}
@@ -183,9 +243,15 @@
     z-index: 60;
     display: flex;
     flex-direction: column;
-    padding: 14px clamp(18px, 5vw, 40px) 40px;
+    padding-top: calc(10px + env(safe-area-inset-top));
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    padding-left: max(clamp(18px, 5vw, 40px), env(safe-area-inset-left));
+    padding-right: max(clamp(18px, 5vw, 40px), env(safe-area-inset-right));
     background: var(--bg);
     overflow-y: auto;
+  }
+  .sheet.lyrics-mode {
+    overflow: hidden;
   }
   .ambient {
     position: absolute;
@@ -209,6 +275,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    flex: none;
   }
   .label {
     margin: 0;
@@ -223,8 +290,8 @@
     gap: 2px;
   }
   .icon {
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     display: grid;
     place-items: center;
     border-radius: 50%;
@@ -321,12 +388,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: clamp(12px, 4vw, 26px);
-    margin-top: 22px;
+    gap: clamp(4px, 2vw, 22px);
+    margin-top: 18px;
+    flex: none;
   }
   .play {
-    width: 68px;
-    height: 68px;
+    width: 64px;
+    height: 64px;
     border-radius: 50%;
     border: 0;
     display: grid;
@@ -337,5 +405,70 @@
   }
   .play:hover {
     background: var(--accent-strong);
+  }
+  .compact {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: none;
+    margin-top: clamp(12px, 3vh, 24px);
+  }
+  .compact-art {
+    width: 58px;
+    flex: none;
+  }
+  .compact-meta {
+    flex: 1;
+    min-width: 0;
+  }
+  .compact-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .compact-artist {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .compact-duration {
+    flex: none;
+    font-size: 12px;
+    color: var(--text-faint);
+  }
+  .lyrics-inline {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin-top: 12px;
+  }
+  .lyrics-mode .controls {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  @media (max-width: 900px) {
+    .art {
+      width: min(360px, 68vw);
+    }
+  }
+  @media (max-width: 360px) {
+    .controls {
+      gap: 0;
+    }
+    .controls .icon {
+      width: 38px;
+    }
+    .play {
+      width: 58px;
+      height: 58px;
+    }
   }
 </style>

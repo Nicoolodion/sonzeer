@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { Heart, Home, Library, Search, Settings } from 'lucide-svelte';
+  import { Heart, Home, ListMusic, Search, Settings } from 'lucide-svelte';
   import { t } from '$lib/i18n/en';
   import { player } from '$lib/stores/player.svelte';
   import { ui } from '$lib/stores/ui.svelte';
@@ -11,15 +11,28 @@
   const tabs = [
     { href: '/', label: t('nav.home'), icon: Home },
     { href: '/search', label: t('nav.search'), icon: Search },
-    { href: '/library', label: t('nav.library'), icon: Library },
+    { href: '/playlists', label: t('nav.playlists'), icon: ListMusic },
     { href: '/favorites', label: t('nav.favorites'), icon: Heart },
     { href: '/settings', label: t('nav.settings'), icon: Settings }
   ];
 
+  function isPlaylistPath(path: string): boolean {
+    return (
+      path === '/playlists' ||
+      path.startsWith('/playlists/') ||
+      path === '/library' ||
+      path.startsWith('/library/')
+    );
+  }
+
   function active(href: string): boolean {
     const path = page.url.pathname;
+    if (href === '/playlists') return isPlaylistPath(path);
     return href === '/' ? path === '/' : path.startsWith(href);
   }
+
+  const duration = $derived(player.duration ?? player.item?.duration_ms ?? 0);
+  const progress = $derived(duration > 0 ? Math.min(100, (player.position / duration) * 100) : 0);
 
   async function toggle() {
     await playerApi.toggle().catch(() => {});
@@ -45,11 +58,21 @@
         </span>
       </button>
       <button class="play" onclick={toggle} aria-label={player.playing ? 'Pause' : 'Play'}>
-        {#if player.playing}<Pause size={17} fill="currentColor" />{:else}<Play
-            size={17}
+        {#if player.playing}<Pause size={18} fill="currentColor" />{:else}<Play
+            size={18}
             fill="currentColor"
           />{/if}
       </button>
+      <div
+        class="mini-progress"
+        role="progressbar"
+        aria-label="Playback progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progress)}
+      >
+        <span style={`width:${progress}%`}></span>
+      </div>
     </div>
   {/if}
 
@@ -75,8 +98,11 @@
     border-top: 1px solid var(--border);
     backdrop-filter: blur(16px);
     padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
   }
   .mini {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -118,13 +144,29 @@
     text-overflow: ellipsis;
   }
   .play {
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     display: grid;
     place-items: center;
     background: var(--accent);
     color: var(--accent-contrast);
+  }
+  .mini-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--surface-3);
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .mini-progress span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transition: width 240ms linear;
   }
   .tabs {
     display: grid;
@@ -133,7 +175,9 @@
   .tabs a {
     display: grid;
     justify-items: center;
+    align-content: center;
     gap: 2px;
+    min-height: 48px;
     padding: 8px 0 7px;
     color: var(--text-faint);
     font-size: 9.5px;

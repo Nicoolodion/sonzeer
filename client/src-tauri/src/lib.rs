@@ -8,6 +8,8 @@ mod audio;
 mod commands;
 mod config;
 mod error;
+#[cfg(target_os = "android")]
+mod mobile_media;
 mod platform;
 mod state;
 mod store;
@@ -53,7 +55,9 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_notification::init());
+        .plugin(tauri_plugin_notification::init())
+        // No-op on desktop; Android/iOS lock-screen controls.
+        .plugin(tauri_plugin_media_session::init());
 
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -75,6 +79,8 @@ pub fn run() {
             let state = crate::state::AppState::new(&handle)?;
             app.manage(state);
             platform::deep_link::register(&handle);
+            #[cfg(target_os = "android")]
+            mobile_media::install(&handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

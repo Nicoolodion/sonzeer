@@ -105,7 +105,8 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 12px 18px;
+    padding: calc(12px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 12px
+      max(18px, env(safe-area-inset-left));
     border-bottom: 1px solid var(--border);
     min-height: 58px;
   }
@@ -203,6 +204,16 @@
     color: var(--accent);
     font-size: 13px;
     font-weight: 600;
+  }
+  @media (max-width: 900px) {
+    .icon {
+      width: 44px;
+      height: 44px;
+    }
+    .avatar {
+      width: 40px;
+      height: 40px;
+    }
   }
   @media (max-width: 700px) {
     .history,

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from '@tanstack/svelte-query';
   import { goto } from '$app/navigation';
-  import { Plus } from 'lucide-svelte';
+  import { Library, Plus } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
   import { playlists as playlistsApi } from '$lib/api/client';
@@ -78,6 +78,14 @@
     </div>
   </header>
 
+  <a class="pinned" href="/library">
+    <span class="pinned-art"><Library size={26} strokeWidth={1.6} /></span>
+    <span class="pinned-text">
+      <span class="pinned-title">Library</span>
+      <span class="pinned-sub">Songs, albums and artists</span>
+    </span>
+  </a>
+
   {#if list.isLoading}
     <div class="loading"><Spinner /></div>
   {:else if (list.data?.items.length ?? 0) === 0}
@@ -145,6 +153,46 @@
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     gap: 20px;
   }
+  .pinned {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 22px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-1);
+    min-height: 68px;
+  }
+  .pinned:hover {
+    border-color: var(--border-strong);
+  }
+  .pinned-art {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    flex: none;
+    border-radius: 11px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .pinned-text {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .pinned-title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .pinned-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .pinned:hover .pinned-title {
+    color: var(--accent);
+  }
   .primary {
     display: inline-flex;
     align-items: center;
@@ -171,8 +219,11 @@
   .dialog {
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    padding: 20px;
+    padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+      max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
     width: min(400px, 92vw);
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+    overflow: auto;
     color: var(--text);
     box-shadow: var(--shadow-2);
   }

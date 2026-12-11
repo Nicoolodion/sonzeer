@@ -29,7 +29,8 @@
     display: grid;
     grid-template-rows: auto 1fr auto;
     justify-items: center;
-    padding: 32px 20px 24px;
+    padding: calc(24px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+      calc(20px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
     position: relative;
     overflow: hidden;
   }

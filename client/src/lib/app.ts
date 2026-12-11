@@ -24,6 +24,9 @@ import type {
   QueueItem
 } from '$lib/api/types';
 import { applyAccent, resetAccent } from '$lib/design/color';
+import { initAndroidBackButton } from '$lib/mobile/back';
+import { onMediaAction, type MediaActionEvent } from '$lib/mobile/mediaSession';
+import { isAndroid } from '$lib/mobile/platform';
 import { activity } from '$lib/stores/activity.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { player } from '$lib/stores/player.svelte';
@@ -37,12 +40,16 @@ let bound = false;
 let activeClient: QueryClient | null = null;
 let accentRequest = 0;
 
+let mediaSessionBound = false;
+let mediaIgnoreActionsUntil = 0;
+
 function cacheKey(profileId: string | null): string {
   return `${CACHE_PREFIX}:${profileId ?? 'anonymous'}`;
 }
 
 export async function initApp(queryClient: QueryClient): Promise<void> {
   ui.watchSystem();
+  await initAndroidIntegration();
   connectivity.watch();
   await loadPreferences();
   await refreshSession();
@@ -51,6 +58,53 @@ export async function initApp(queryClient: QueryClient): Promise<void> {
   if (!bound) {
     bound = true;
     await bindBackendEvents(queryClient);
+  }
+}
+
+async function initAndroidIntegration(): Promise<void> {
+  if (!isTauri() || !isAndroid()) return;
+  await initAndroidBackButton();
+  if (mediaSessionBound) return;
+  try {
+    await listenAppEvent<null>('mobile:media-cleared', () => {
+      mediaIgnoreActionsUntil = Date.now() + 1000;
+    });
+    await onMediaAction((event) => {
+      void handleMediaAction(event);
+    });
+    mediaSessionBound = true;
+  } catch (error) {
+    console.warn('media session unavailable', error);
+  }
+}
+
+async function handleMediaAction(event: MediaActionEvent): Promise<void> {
+  if (Date.now() < mediaIgnoreActionsUntil) return;
+  try {
+    switch (event.action) {
+      case 'play':
+        await playerApi.play();
+        break;
+      case 'pause':
+        await playerApi.pause();
+        break;
+      case 'next':
+        await playerApi.next();
+        break;
+      case 'previous':
+        await playerApi.previous();
+        break;
+      case 'stop':
+        await playerApi.stop();
+        break;
+      case 'seek':
+        if (typeof event.seekPosition === 'number') {
+          await playerApi.seek(Math.max(0, Math.round(event.seekPosition * 1000)));
+        }
+        break;
+    }
+  } catch (error) {
+    console.warn('media session action failed', error);
   }
 }
 

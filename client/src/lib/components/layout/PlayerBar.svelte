@@ -109,7 +109,7 @@
     ui.lyricsOpen = !ui.lyricsOpen;
     if (ui.lyricsOpen) {
       ui.queueOpen = false;
-      ui.nowPlayingOpen = false;
+      ui.nowPlayingOpen = ui.mobile;
     }
   }
 

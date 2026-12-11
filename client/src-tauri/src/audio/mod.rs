@@ -146,12 +146,14 @@ impl PlayerManager {
             let manager = self.clone();
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || loop {
+                // OS media commands are polled, not pushed. Draining only on
+                // the idle timeout starved them: while playing, position
+                // events arrive four times a second and keep resetting that
+                // timeout, so MPRIS/SMTC pause/next commands were never read.
+                manager.drain_media(&app);
                 match events.recv_timeout(Duration::from_millis(750)) {
                     Ok(event) => manager.on_engine_event(&app, generation, event),
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                        manager.drain_media(&app);
-                        manager.persist();
-                    }
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => manager.persist(),
                     Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
                 }
             });

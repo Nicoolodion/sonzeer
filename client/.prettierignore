@@ -7,3 +7,6 @@ src/lib/api/schema.d.ts
 pnpm-lock.yaml
 openapi.json
 core/target
+
+# Vendored Tauri plugin sources keep upstream formatting.
+src-tauri/plugins

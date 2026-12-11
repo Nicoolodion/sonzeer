@@ -128,10 +128,12 @@
     border-radius: var(--radius-lg);
     padding: 0;
     width: min(560px, 92vw);
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+    overflow: auto;
     color: var(--text);
     box-shadow: var(--shadow-2);
     background: var(--surface-1);
-    margin-top: 12vh;
+    margin-top: max(12vh, calc(16px + env(safe-area-inset-top)));
   }
   .palette::backdrop {
     background: rgb(0 0 0 / 0.5);

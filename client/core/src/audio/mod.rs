@@ -236,6 +236,33 @@ struct Engine {
     recovering: bool,
 }
 
+/// What `play()` should do with the output that already exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlayAction {
+    /// Nothing is loaded; playing only flips the transport flag.
+    Nothing,
+    /// The stream was paused after reaching the prefill gate: resume the
+    /// callback directly so buffered audio starts moving again.
+    Resume,
+    /// A fresh load or seek cleared the gate: wait for the ring to refill.
+    WaitForPrefill,
+}
+
+/// Decide whether `play()` must call `AudioOutput::play()`.
+///
+/// Regression guard: pausing used to leave `output_started = true`, so `play()`
+/// skipped `AudioOutput::play()` and the callback stayed muted even though the
+/// engine reported `playing = true`.
+fn play_action(output_present: bool, output_started: bool) -> PlayAction {
+    if !output_present {
+        PlayAction::Nothing
+    } else if output_started {
+        PlayAction::Resume
+    } else {
+        PlayAction::WaitForPrefill
+    }
+}
+
 impl Engine {
     fn new(
         client: reqwest::Client,
@@ -614,28 +641,61 @@ impl Engine {
         };
         let prefill =
             (output.sample_rate() as usize * output.channels() * START_BUFFER_MS as usize) / 1000;
-        if output.queued_samples() >= prefill.max(2048) {
-            output.play();
-            self.output_started = true;
+        if output.queued_samples() < prefill.max(2048) {
+            return;
+        }
+        output.play();
+        self.output_started = true;
+        if self.buffering {
+            self.buffering = false;
+            let _ = self
+                .events
+                .send(EngineEvent::Buffering { buffering: false });
         }
     }
 
     fn play(&mut self) {
         self.playing = true;
-        self.start_output_if_ready();
+        match play_action(self.output.is_some(), self.output_started) {
+            PlayAction::Resume => {
+                // `output_started` only records that the prefill gate was
+                // crossed once. The callback's own `playing` flag is cleared
+                // by pause, so merely skipping the prefill gate would leave the
+                // stream silent forever.
+                if let Some(output) = self.output.as_mut() {
+                    output.play();
+                }
+            }
+            PlayAction::WaitForPrefill => self.start_output_if_ready(),
+            PlayAction::Nothing => {}
+        }
         self.media.set_playback(PlaybackStatus::Playing);
+        self.media.set_position(self.position_ms);
         let _ = self.events.send(EngineEvent::Playback { playing: true });
     }
 
     fn pause(&mut self) {
         if let Some(output) = self.output.as_mut() {
             output.pause();
-            self.playing = false;
-            self.media.set_playback(PlaybackStatus::Paused);
-            self.media.set_position(self.position_ms);
-            let _ = self.events.send(EngineEvent::Playback { playing: false });
-            self.emit_position();
         }
+        self.playing = false;
+        if self.buffering {
+            self.buffering = false;
+            let _ = self
+                .events
+                .send(EngineEvent::Buffering { buffering: false });
+        }
+        // With no loaded stream there is nothing to pause; report Stopped so
+        // the OS widget does not claim a paused track that does not exist.
+        let status = if self.output.is_some() || self.decoder.is_some() {
+            PlaybackStatus::Paused
+        } else {
+            PlaybackStatus::Stopped
+        };
+        self.media.set_playback(status);
+        self.media.set_position(self.position_ms);
+        let _ = self.events.send(EngineEvent::Playback { playing: false });
+        self.emit_position();
     }
 
     fn seek(&mut self, position_ms: u64) {
@@ -675,11 +735,14 @@ impl Engine {
             }
             // Rebuild the start buffer before resuming: playing zeros while
             // the decoder re-fetches is the audible 500 ms hole after a seek.
+            // While paused there is nothing to refill yet, so do not leave a
+            // buffering spinner stuck on the paused player.
             self.output_started = false;
-            self.buffering = true;
+            let buffering = self.playing && self.output.is_some();
+            self.buffering = buffering;
             self.position_ms = position_ms;
             self.decoded_ms = position_ms;
-            let _ = self.events.send(EngineEvent::Buffering { buffering: true });
+            let _ = self.events.send(EngineEvent::Buffering { buffering });
             self.media.set_position(self.position_ms);
             self.emit_position();
             return;
@@ -857,6 +920,8 @@ impl Engine {
             output.pause();
             self.output = Some(output);
             if !self.superseded() {
+                self.media.set_playback(PlaybackStatus::Paused);
+                self.media.set_position(self.position_ms);
                 let _ = self
                     .events
                     .send(EngineEvent::Buffering { buffering: false });
@@ -870,9 +935,12 @@ impl Engine {
             self.output_started = false;
             self.playing = false;
             self.buffering = false;
+            self.position_ms = self.decoded_ms;
             output.pause();
             self.output = Some(output);
             if !self.superseded() {
+                self.media.set_playback(PlaybackStatus::Paused);
+                self.media.set_position(self.position_ms);
                 let _ = self
                     .events
                     .send(EngineEvent::Buffering { buffering: false });
@@ -1073,6 +1141,21 @@ mod tests {
         assert_eq!(estimate_position_ms(10_000, 44100, 44_100), 9_000);
         assert_eq!(estimate_position_ms(500, 44_100, 44_100), 0);
         assert_eq!(estimate_position_ms(1_000, 0, 0), 1_000);
+    }
+
+    #[test]
+    fn paused_output_resumes_instead_of_reprefilling() {
+        // Regression: pause used to leave `output_started` set while clearing
+        // only the callback's playing flag. play() therefore skipped
+        // `AudioOutput::play()` and the shared flag stayed false.
+        assert_eq!(play_action(true, true), PlayAction::Resume);
+    }
+
+    #[test]
+    fn fresh_or_seeked_output_waits_for_prefill() {
+        assert_eq!(play_action(true, false), PlayAction::WaitForPrefill);
+        assert_eq!(play_action(false, false), PlayAction::Nothing);
+        assert_eq!(play_action(false, true), PlayAction::Nothing);
     }
 
     #[test]

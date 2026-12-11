@@ -26,8 +26,23 @@
     }
   });
 
+  // On phones lyrics live inside the now-playing sheet, never in the separate
+  // full-screen panel. Route any mobile lyrics state there.
+  $effect(() => {
+    if (ui.mobile && ui.lyricsOpen && !ui.nowPlayingOpen && player.item) {
+      ui.nowPlayingOpen = true;
+    }
+  });
+
   onMount(() => {
-    if (keyboardBound) return;
+    const viewport = window.matchMedia('(max-width: 900px)');
+    const syncViewport = () => (ui.mobile = viewport.matches);
+    syncViewport();
+    viewport.addEventListener('change', syncViewport);
+
+    if (keyboardBound) {
+      return () => viewport.removeEventListener('change', syncViewport);
+    }
     keyboardBound = true;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -73,12 +88,15 @@
         ui.lyricsOpen = !ui.lyricsOpen;
         if (ui.lyricsOpen) {
           ui.queueOpen = false;
-          ui.nowPlayingOpen = false;
+          ui.nowPlayingOpen = ui.mobile;
         }
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      viewport.removeEventListener('change', syncViewport);
+      window.removeEventListener('keydown', onKey);
+    };
   });
 </script>
 
@@ -99,7 +117,9 @@
       <PlayerBar />
     </div>
     <QueuePanel />
-    <LyricsPanel />
+    {#if ui.lyricsOpen && !ui.nowPlayingOpen && !ui.mobile}
+      <LyricsPanel />
+    {/if}
     <ActivityDrawer />
     <NowPlayingSheet />
     <MobileNav />
@@ -125,6 +145,11 @@
     overflow-y: auto;
     padding: 8px clamp(16px, 3vw, 40px) 40px;
     scroll-behavior: smooth;
+  }
+  @media (max-width: 900px) {
+    .content {
+      padding-bottom: calc(64px + env(safe-area-inset-bottom));
+    }
   }
   .compact :global(.row) {
     padding-block: 3px;
