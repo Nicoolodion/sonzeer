@@ -6,7 +6,8 @@
 //! durable answer for a track, including the negative `missing` result, so
 //! automatic enqueues stop after the first stored answer.
 
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use axum::body::Bytes;
@@ -31,7 +32,58 @@ use crate::state::AppState;
 const LRCLIB_BASE: &str = "https://lrclib.net";
 const LYRICS_OVH_BASE: &str = "https://api.lyrics.ovh/v1";
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(20);
-const LRCLIB_DELAY: Duration = Duration::from_millis(300);
+/// LRCLIB asks clients to stay around one request per second. The gate is
+/// process-wide: per-job delays are not enough when several workers start at
+/// once (startup backfill), which caused a 429 stampede.
+const LRCLIB_INTERVAL: Duration = Duration::from_millis(1100);
+
+struct LrclibGate {
+    last_request: Instant,
+    blocked_until: Instant,
+}
+
+fn lrclib_gate() -> &'static tokio::sync::Mutex<LrclibGate> {
+    static GATE: OnceLock<tokio::sync::Mutex<LrclibGate>> = OnceLock::new();
+    GATE.get_or_init(|| {
+        let now = Instant::now();
+        tokio::sync::Mutex::new(LrclibGate {
+            last_request: now,
+            blocked_until: now,
+        })
+    })
+}
+
+async fn pace_lrclib() {
+    let mut gate = lrclib_gate().lock().await;
+    let earliest = (gate.last_request + LRCLIB_INTERVAL).max(gate.blocked_until);
+    let wait = earliest.saturating_duration_since(Instant::now());
+    if !wait.is_zero() {
+        tokio::time::sleep(wait).await;
+    }
+    gate.last_request = Instant::now();
+}
+
+async fn note_lrclib_rate_limit(wait: Duration) {
+    let mut gate = lrclib_gate().lock().await;
+    gate.blocked_until = Instant::now() + wait;
+}
+
+fn retry_after(response: &reqwest::Response) -> Duration {
+    response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|seconds| Duration::from_secs(seconds.clamp(1, 120)))
+        .unwrap_or_else(|| Duration::from_secs(10))
+}
+
+/// Keep at most this many lyrics jobs active per process. The HTTP gate still
+/// serializes LRCLIB calls; this just avoids dozens of idle DB connections.
+fn lyrics_job_gate() -> &'static tokio::sync::Semaphore {
+    static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Semaphore::new(2))
+}
 
 // ---------------------------------------------------------------------------
 // HTTP responses and routes
@@ -307,6 +359,10 @@ struct TrackMeta {
 }
 
 pub async fn run_fetch(state: &AppState, job: &JobRow) -> Result<Value> {
+    let _permit = lyrics_job_gate()
+        .acquire()
+        .await
+        .map_err(|_| anyhow!("lyrics job gate closed"))?;
     let track_id: Uuid = job
         .payload
         .get("track_id")
@@ -673,17 +729,13 @@ async fn embedded_candidate(state: &AppState, track_id: Uuid) -> Option<Candidat
 
 async fn lrclib_candidates(state: &AppState, meta: &TrackMeta) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
-    let mut requests = 0usize;
     let mut get_candidate: Option<Candidate> = None;
 
     if let Some(value) = lrclib_get(state, meta).await? {
-        requests += 1;
         get_candidate = lrclib_candidate(meta, &value);
         if let Some(candidate) = &get_candidate {
             candidates.push(candidate.clone());
         }
-    } else {
-        requests += 1;
     }
 
     let needs_search = match &get_candidate {
@@ -695,10 +747,7 @@ async fn lrclib_candidates(state: &AppState, meta: &TrackMeta) -> Result<Vec<Can
     }
 
     let variants = search_variants(meta);
-    for (index, (track_name, artist_name)) in variants.into_iter().enumerate() {
-        if requests + index > 0 {
-            tokio::time::sleep(LRCLIB_DELAY).await;
-        }
+    for (track_name, artist_name) in variants {
         let values = lrclib_search(state, &track_name, &artist_name).await?;
         let mut found_synced = false;
         for value in values {
@@ -733,11 +782,20 @@ async fn lrclib_get(state: &AppState, meta: &TrackMeta) -> Result<Option<Value>>
         request = request.query(&[("duration", seconds)]);
     }
 
+    pace_lrclib().await;
     let response = request
         .timeout(PROVIDER_TIMEOUT)
         .send()
         .await
         .context("LRCLIB get request failed")?;
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let wait = retry_after(&response);
+        note_lrclib_rate_limit(wait).await;
+        bail!(
+            "LRCLIB get rate limited (429); retry in {}s",
+            wait.as_secs()
+        );
+    }
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -760,11 +818,20 @@ async fn lrclib_search(
     if !artist_name.is_empty() {
         request = request.query(&[("artist_name", artist_name)]);
     }
+    pace_lrclib().await;
     let response = request
         .timeout(PROVIDER_TIMEOUT)
         .send()
         .await
         .context("LRCLIB search request failed")?;
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let wait = retry_after(&response);
+        note_lrclib_rate_limit(wait).await;
+        bail!(
+            "LRCLIB search rate limited (429); retry in {}s",
+            wait.as_secs()
+        );
+    }
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Vec::new());
     }

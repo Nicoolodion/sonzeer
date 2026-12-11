@@ -4,6 +4,17 @@ All notable changes to Sonzeer are documented here. The release workflow
 publishes the section matching the current `client/package.json` version as the
 GitHub release body, so every release must add a `## [x.y.z]` section first.
 
+## [0.5.1] - 2026-12-11
+
+### Fixed
+
+- The startup lyrics backfill no longer stampedes LRCLIB. Concurrent lyrics
+  jobs are capped, LRCLIB requests are serialized through a process-wide
+  1.1-second gate, `Retry-After` is honored, and rate-limited jobs get four
+  spaced attempts instead of failing after two.
+- This fixes the production startup pattern where eight workers hit LRCLIB at
+  once and left a third of the library with no lyrics row.
+
 ## [0.5.0] - 2026-12-11
 
 ### Lyrics

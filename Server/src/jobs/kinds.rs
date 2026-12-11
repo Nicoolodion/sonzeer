@@ -74,7 +74,9 @@ impl JobKind {
             JobKind::FetchAudio | JobKind::FetchPreview => 3,
             JobKind::ImportSpotifyPlaylist | JobKind::SyncSpotifyPlaylist => 5,
             JobKind::PushSpotifyPlaylist => 5,
-            JobKind::RecheckLossless | JobKind::FetchLyrics => 2,
+            JobKind::RecheckLossless => 2,
+            // Rate limits (429) from LRCLIB deserve a couple of spaced retries.
+            JobKind::FetchLyrics => 4,
             JobKind::CleanupPreviews | JobKind::CleanupJobEvents => 1,
             JobKind::PromotePreview => 5,
             JobKind::SpotifyTokenRefresh => 3,
