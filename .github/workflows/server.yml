@@ -4,18 +4,12 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths:
-      - "Server/**"
-      - ".github/workflows/server.yml"
-    paths-ignore:
-      - "**/*.md"
   pull_request:
     paths:
       - "Server/**"
       - ".github/workflows/server.yml"
       - "deploy/**"
-    paths-ignore:
-      - "**/*.md"
+      - "!**/*.md"
   workflow_dispatch:
 
 concurrency:

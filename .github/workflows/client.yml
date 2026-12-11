@@ -4,21 +4,13 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths:
-      - 'client/**'
-      - 'Server/docs/openapi.json'
-      - 'scripts/version.sh'
-      - '.github/workflows/client.yml'
-    paths-ignore:
-      - '**/*.md'
   pull_request:
     paths:
       - 'client/**'
       - 'Server/docs/openapi.json'
       - 'scripts/version.sh'
       - '.github/workflows/client.yml'
-    paths-ignore:
-      - '**/*.md'
+      - '!**/*.md'
   # Nightly installers only. Packaging is far too expensive to run per commit:
   # the desktop matrix (Windows is billed 2x), Android NDK build and release
   # publishing are gated to tags, manual runs and this daily schedule.
