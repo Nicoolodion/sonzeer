@@ -40,6 +40,7 @@
   ];
 
   let prefs = $state<Preferences | null>(null);
+  let fadeMs = $state(0);
   let stats = $state<CacheStats | null>(null);
   let diagnostics = $state<Diagnostics | null>(null);
   let servers = $state<Profile[]>([]);
@@ -69,6 +70,7 @@
       const nextPrefs = await core.prefs();
       if (seq !== loadSeq) return;
       prefs = nextPrefs;
+      fadeMs = nextPrefs.crossfade_ms ?? 0;
       if (target === 'profiles') {
         const list = await profilesApi.list();
         if (seq !== loadSeq) return;
@@ -120,6 +122,17 @@
     try {
       await patch({ quality });
       await playerApi.setQuality(quality);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
+  async function setFade(value: number) {
+    const next = Math.max(0, Math.min(6000, Math.round(value / 250) * 250));
+    fadeMs = next;
+    try {
+      await patch({ crossfade_ms: next });
+      await playerApi.setFade(next);
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -329,6 +342,21 @@
             <option value="cd">CD quality</option>
           </select>
         </label>
+        <label class="field">
+          <span>
+            Track transition
+            <span class="value">{fadeMs === 0 ? 'Off' : `${(fadeMs / 1000).toFixed(2)} s`}</span>
+          </span>
+          <input
+            type="range"
+            min="0"
+            max="6000"
+            step="250"
+            value={fadeMs}
+            oninput={(event) => (fadeMs = Number((event.target as HTMLInputElement).value))}
+            onchange={(event) => void setFade(Number((event.target as HTMLInputElement).value))}
+          />
+        </label>
         <label class="toggle">
           <input
             type="checkbox"
@@ -346,8 +374,9 @@
           <span>Record play history (library tracks only)</span>
         </label>
         <p class="hint">
-          Non-native sample rates are resampled to the output device. Previews play in full but are
-          never scrobbled.
+          Track transition fades out the ending track and fades in the next one (0–6 s). Non-native
+          sample rates are resampled to the output device. Previews play in full but are never
+          scrobbled.
         </p>
       </div>
     {:else if section === 'cache'}
@@ -593,6 +622,14 @@
   .field select:focus,
   .group > input:focus {
     border-color: var(--accent);
+  }
+  .field .value {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .field input[type='range'] {
+    width: 100%;
+    accent-color: var(--accent);
   }
   .toggle {
     display: flex;

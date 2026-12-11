@@ -178,6 +178,18 @@ pub async fn player_set_quality(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn player_set_fade(state: State<'_, AppState>, fade_ms: u32) -> Result<(), ApiError> {
+    let fade_ms = fade_ms.min(6000);
+    state.player.set_fade(fade_ms);
+    let mut prefs = state.prefs.lock().await;
+    prefs.crossfade_ms = fade_ms;
+    prefs
+        .save(&state.dirs.config)
+        .map_err(crate::error::store_error)?;
+    Ok(())
+}
+
 /// Debug/test helper: report engine device capabilities without playing.
 #[tauri::command]
 pub async fn player_audio_devices() -> Result<Value, ApiError> {

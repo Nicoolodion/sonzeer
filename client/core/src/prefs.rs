@@ -64,6 +64,8 @@ pub struct Preferences {
     pub density: Density,
     pub quality: QualityPreference,
     pub gapless: bool,
+    /// Fade-out/fade-in transition applied at track boundaries, in ms.
+    pub crossfade_ms: u32,
     pub scrobble: bool,
     pub cover_cache_bytes: u64,
     /// Local-only per-playlist shuffle state keyed by server playlist id.
@@ -82,6 +84,7 @@ impl Default for Preferences {
             density: Density::Comfortable,
             quality: QualityPreference::Best,
             gapless: true,
+            crossfade_ms: 0,
             scrobble: true,
             cover_cache_bytes: DEFAULT_COVER_CACHE_BYTES,
             playlist_shuffle: BTreeMap::new(),

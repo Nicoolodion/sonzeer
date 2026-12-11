@@ -83,6 +83,8 @@ pub enum EngineCommand {
     Seek(u64),
     Stop,
     SetVolume(f32),
+    /// Fade-out/fade-in duration at track boundaries, in milliseconds.
+    SetFade(u64),
     Shutdown,
 }
 
@@ -215,6 +217,7 @@ struct Engine {
     playing: bool,
     buffering: bool,
     volume: f32,
+    fade_ms: u64,
     position_ms: u64,
     decoded_ms: u64,
     duration_ms: Option<u64>,
@@ -252,6 +255,7 @@ impl Engine {
             playing: false,
             buffering: false,
             volume: 0.9,
+            fade_ms: 0,
             position_ms: 0,
             decoded_ms: 0,
             duration_ms: None,
@@ -342,6 +346,9 @@ impl Engine {
                 let _ = self.events.send(EngineEvent::Volume {
                     volume: self.volume,
                 });
+            }
+            EngineCommand::SetFade(fade_ms) => {
+                self.fade_ms = fade_ms.min(6000);
             }
             EngineCommand::Shutdown => {}
         }
@@ -662,8 +669,17 @@ impl Engine {
             }
         }
         if seeked {
+            if let Some(output) = self.output.as_mut() {
+                output.flush();
+                output.pause();
+            }
+            // Rebuild the start buffer before resuming: playing zeros while
+            // the decoder re-fetches is the audible 500 ms hole after a seek.
+            self.output_started = false;
+            self.buffering = true;
             self.position_ms = position_ms;
             self.decoded_ms = position_ms;
+            let _ = self.events.send(EngineEvent::Buffering { buffering: true });
             self.media.set_position(self.position_ms);
             self.emit_position();
             return;
@@ -768,7 +784,7 @@ impl Engine {
                 Ok(Some(samples)) => {
                     let frames = samples.len() / info.channels;
                     let mapped = map_channels(samples, info.channels, out_channels);
-                    let owned = if let Some(resampler) = self.resampler.as_mut() {
+                    let mut owned = if let Some(resampler) = self.resampler.as_mut() {
                         match resampler.process_interleaved(&mapped) {
                             Ok(resampled) => resampled,
                             Err(error) => {
@@ -779,6 +795,16 @@ impl Engine {
                     } else {
                         mapped
                     };
+                    if self.fade_ms > 0 {
+                        apply_fade(
+                            &mut owned,
+                            out_channels,
+                            self.decoded_ms,
+                            out_rate,
+                            self.duration_ms,
+                            self.fade_ms,
+                        );
+                    }
                     let written = output.push(&owned);
                     if written < owned.len() {
                         // The ring is sized for seconds of audio; a short write
@@ -840,7 +866,7 @@ impl Engine {
             return true;
         }
 
-        if ended {
+        if ended && output.queued_samples() == 0 {
             self.output_started = false;
             self.playing = false;
             self.buffering = false;
@@ -945,6 +971,58 @@ pub fn map_channels(input: &[f32], in_channels: usize, out_channels: usize) -> V
     out
 }
 
+/// Gain for a sample at `position_ms`. Fades in over the first `fade_ms` and
+/// out over the last `fade_ms` of a known duration. Both edges can apply on a
+/// very short track; the minimum wins.
+fn fade_gain(position_ms: f64, duration_ms: Option<u64>, fade_ms: u64) -> f32 {
+    if fade_ms == 0 {
+        return 1.0;
+    }
+    let fade = fade_ms as f64;
+    let mut gain = 1.0f64;
+    if position_ms < fade {
+        gain = gain.min((position_ms / fade).clamp(0.0, 1.0));
+    }
+    if let Some(duration) = duration_ms {
+        let remaining = duration as f64 - position_ms;
+        if remaining < fade {
+            gain = gain.min((remaining.max(0.0) / fade).clamp(0.0, 1.0));
+        }
+    }
+    gain as f32
+}
+
+/// Apply the boundary fade frame by frame so the ramp is smooth even when a
+/// decoder hands us 20 ms blocks.
+fn apply_fade(
+    samples: &mut [f32],
+    channels: usize,
+    start_ms: u64,
+    sample_rate: u32,
+    duration_ms: Option<u64>,
+    fade_ms: u64,
+) {
+    if fade_ms == 0 || channels == 0 || sample_rate == 0 {
+        return;
+    }
+    let frames = samples.len() / channels;
+    let ms_per_frame = 1000.0 / sample_rate as f64;
+    for frame in 0..frames {
+        let gain = fade_gain(
+            start_ms as f64 + frame as f64 * ms_per_frame,
+            duration_ms,
+            fade_ms,
+        );
+        if gain >= 0.9999 {
+            continue;
+        }
+        let base = frame * channels;
+        for channel in 0..channels {
+            samples[base + channel] *= gain;
+        }
+    }
+}
+
 /// Position estimate from decoded audio minus buffered audio. Exposed for the
 /// engine tests and reused by the Android backend.
 pub fn estimate_position_ms(decoded_ms: u64, buffered_frames: u64, rate: u32) -> u64 {
@@ -972,6 +1050,22 @@ mod tests {
     fn extra_output_channels_are_silent() {
         let mapped = map_channels(&[1.0, 0.0], 2, 4);
         assert_eq!(mapped, vec![1.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn fade_gain_ramps_in_and_out() {
+        assert_eq!(fade_gain(0.0, Some(180_000), 0), 1.0);
+        assert!(fade_gain(0.0, Some(180_000), 2_000) < 0.01);
+        assert!((fade_gain(1_000.0, Some(180_000), 2_000) - 0.5).abs() < 0.01);
+        assert!((fade_gain(60_000.0, Some(180_000), 2_000) - 1.0).abs() < 0.001);
+        assert!((fade_gain(179_000.0, Some(180_000), 2_000) - 0.5).abs() < 0.01);
+        assert!(fade_gain(180_000.0, Some(180_000), 2_000) < 0.01);
+    }
+
+    #[test]
+    fn fade_gain_only_fades_in_without_duration() {
+        assert!((fade_gain(1_000.0, None, 2_000) - 0.5).abs() < 0.01);
+        assert!((fade_gain(10_000.0, None, 2_000) - 1.0).abs() < 0.001);
     }
 
     #[test]

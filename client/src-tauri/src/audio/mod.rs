@@ -129,6 +129,10 @@ impl PlayerManager {
                 client.auth().clone(),
                 self.media.clone(),
             );
+            // The engine starts at its own default; apply the persisted volume
+            // immediately so the UI and actual output agree after startup.
+            let _ = controller.send(EngineCommand::SetVolume(runtime.volume));
+            let _ = controller.send(EngineCommand::SetFade(prefs.crossfade_ms as u64));
             runtime.controller = Some(Arc::new(controller));
         }
 
@@ -325,7 +329,12 @@ impl PlayerManager {
     pub fn seek(&self, app: &AppHandle, position_ms: u64) {
         if let Some(controller) = self.controller() {
             let _ = controller.send(EngineCommand::Seek(position_ms));
-            self.inner.lock().position_ms = position_ms;
+            {
+                let mut runtime = self.inner.lock();
+                runtime.position_ms = position_ms;
+                runtime.buffering = true;
+            }
+            self.emit_state(app);
             self.emit_position(app);
         }
     }
@@ -338,6 +347,13 @@ impl PlayerManager {
         self.inner.lock().volume = volume;
         self.persist();
         self.emit_state(app);
+    }
+
+    pub fn set_fade(&self, fade_ms: u32) {
+        let fade_ms = fade_ms.min(6000);
+        if let Some(controller) = self.controller() {
+            let _ = controller.send(EngineCommand::SetFade(fade_ms as u64));
+        }
     }
 
     pub fn stop(&self, app: &AppHandle) {

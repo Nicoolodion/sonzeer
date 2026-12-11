@@ -4,6 +4,26 @@ All notable changes to Sonzeer are documented here. The release workflow
 publishes the section matching the current `client/package.json` version as the
 GitHub release body, so every release must add a `## [x.y.z]` section first.
 
+## [0.5.2] - 2026-12-11
+
+### Fixed
+
+- Startup volume now reaches the audio engine. The UI restored the saved
+  slider value but the engine kept its own default until the slider moved.
+- Seeking (including clicking a synced lyric line) now pauses and rebuilds the
+  start buffer instead of playing a partial buffer and then dropping out for
+  ~500 ms.
+- Transcoded downloads no longer delete the freshly written `.conv.flac`
+  before renaming it. MP3/other sources failed after verification with
+  `No such file or directory (os error 2)` and retried until exhausted.
+- Tracks no longer cut off their final buffered seconds at the end.
+
+### Added
+
+- Configurable 0–6 s track transition in Settings → Playback. The ending track
+  fades out and the next fades in (Automix-style smooth fade, not beat
+  matching). The setting is persisted and applied immediately.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

@@ -332,6 +332,7 @@ export interface Preferences {
   density: 'comfortable' | 'compact';
   quality: 'best' | 'lossless' | 'hires' | 'cd';
   gapless: boolean;
+  crossfade_ms: number;
   scrobble: boolean;
   cover_cache_bytes: number;
   playlist_shuffle: Record<string, boolean>;

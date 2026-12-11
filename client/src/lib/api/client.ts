@@ -347,5 +347,6 @@ export const player = {
   setVolume: (volume: number) => call<void>('player_set_volume', { volume }),
   stop: () => call<void>('player_stop'),
   setQuality: (quality: string) => call<void>('player_set_quality', { quality }),
+  setFade: (fadeMs: number) => call<void>('player_set_fade', { fadeMs }),
   devices: () => call<Record<string, unknown>>('player_audio_devices')
 };

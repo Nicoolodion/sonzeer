@@ -519,7 +519,9 @@ async fn run_fetch_inner(
                     bail!("transcode failed ({:?})", pre.codec);
                 }
             }
-            cleanup(&result.path).await;
+            // Remove only the source. `cleanup` also deletes `<path>.conv.flac`,
+            // which is the file we are about to rename into place.
+            let _ = tokio::fs::remove_file(&result.path).await;
             tokio::fs::rename(&conv, &result.path).await?;
             converted = true;
             let _permit = state.ffmpeg_sem.acquire().await;

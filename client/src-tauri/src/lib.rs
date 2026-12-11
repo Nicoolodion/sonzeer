@@ -117,6 +117,7 @@ pub fn run() {
             commands::player::player_set_volume,
             commands::player::player_stop,
             commands::player::player_set_quality,
+            commands::player::player_set_fade,
             commands::player::player_audio_devices,
             commands::playlists::playlist_reorder,
             commands::spotify::spotify_open_authorize,
