@@ -282,12 +282,25 @@ jobs:
 
       - name: Build APK
         run: |
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            pnpm tauri android build --apk --ci --target aarch64
-          else
-            echo "No Android keystore configured; building a debug APK."
-            pnpm tauri android build --apk --debug --ci --target aarch64
-          fi
+          build_apk() {
+            if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+              pnpm tauri android build --apk --ci --target aarch64
+            else
+              echo "No Android keystore configured; building a debug APK."
+              pnpm tauri android build --apk --debug --ci --target aarch64
+            fi
+          }
+          # Maven Central intermittently answers 429 to shared runners. Gradle's
+          # internal retries do not cover buildSrc resolution, so retry the whole
+          # build a few times with backoff instead of failing the release.
+          for attempt in 1 2 3; do
+            if build_apk; then
+              exit 0
+            fi
+            echo "Android build failed (attempt ${attempt}/3); retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
+          exit 1
         env:
           NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           # Maven Central occasionally answers 429 to hosted runners; Gradle's
