@@ -280,6 +280,38 @@ jobs:
         env:
           NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
 
+      - name: Prefer a Maven Central mirror
+        run: |
+          # Shared runners are being rate-limited (429) by repo.maven.apache.org.
+          # Apply the Google mirror to every Gradle build, including buildSrc
+          # and plugin management, without touching the generated project.
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/sonzeer-mirror.gradle" <<'EOF'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          settingsEvaluated { settings ->
+            settings.pluginManagement.repositories {
+              maven { setUrl(mirror) }
+              gradlePluginPortal()
+              google()
+              mavenCentral()
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                maven { setUrl(mirror) }
+                google()
+                mavenCentral()
+              }
+            }
+            repositories {
+              maven { setUrl(mirror) }
+              google()
+              mavenCentral()
+            }
+          }
+          EOF
+
       - name: Build APK
         run: |
           build_apk() {
