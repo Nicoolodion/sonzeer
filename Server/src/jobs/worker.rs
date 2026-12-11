@@ -1,9 +1,12 @@
 //! Worker loop: claim, execute, heartbeat, retry and reap.
 
+use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
+use futures_util::FutureExt;
 use serde_json::{json, Value};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::jobs::events;
@@ -22,8 +25,10 @@ pub fn spawn_workers(state: AppState) {
     tokio::spawn(async move {
         loop {
             match queue::reap_expired(&reaper_state.db).await {
-                Ok((requeued, failed)) if requeued > 0 || failed > 0 => {
-                    tracing::warn!(requeued, failed, "reaped expired job leases");
+                Ok((requeued, failed, cancelled))
+                    if requeued > 0 || failed > 0 || cancelled > 0 =>
+                {
+                    tracing::warn!(requeued, failed, cancelled, "reaped expired job leases");
                 }
                 Ok(_) => {}
                 Err(e) => tracing::warn!(error = %e, "job reaper failed"),
@@ -58,7 +63,34 @@ async fn worker_loop(state: AppState, worker_id: String) {
             }
         };
         let kind = JobKind::parse(&job.kind).unwrap_or(JobKind::Noop);
-        process(&state, &job, kind, &worker_id).await;
+        // A panic in one job must never kill the worker loop: catch it, turn
+        // it into a retryable failure, and keep claiming work.
+        if AssertUnwindSafe(process(&state, &job, kind, &worker_id))
+            .catch_unwind()
+            .await
+            .is_err()
+        {
+            tracing::error!(job_id = %job.id, kind = job.kind, "job panicked; worker continues");
+        }
+    }
+}
+
+/// Aborts the heartbeat task when dropped, including during panic unwinding.
+struct HeartbeatGuard(JoinHandle<()>);
+
+impl Drop for HeartbeatGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_string()
     }
 }
 
@@ -74,50 +106,82 @@ async fn process(state: &AppState, job: &JobRow, kind: JobKind, worker_id: &str)
                 match queue::heartbeat(&db, id, &worker_id, lease).await {
                     Ok(true) => {}
                     Ok(false) => return,
-                    Err(_) => return,
+                    Err(error) => {
+                        // Transient DB errors must not stop lease renewal: a
+                        // dead heartbeat lets another worker duplicate the job.
+                        tracing::warn!(error = %error, job_id = %id, "heartbeat failed; retrying");
+                    }
                 }
             }
         })
     };
+    let _heartbeat = HeartbeatGuard(heartbeat);
 
-    let result = dispatch(state, job, kind).await;
-    heartbeat.abort();
+    let result = match AssertUnwindSafe(dispatch(state, job, kind))
+        .catch_unwind()
+        .await
+    {
+        Ok(inner) => inner,
+        Err(panic) => Err(anyhow!("job panicked: {}", panic_text(panic.as_ref()))),
+    };
 
     match result {
-        Ok(value) => {
-            if let Err(e) = queue::complete(&state.db, job.id, value.clone()).await {
+        Ok(value) => match queue::complete(&state.db, job.id, worker_id, value.clone()).await {
+            Ok(Some(status)) if status == "cancelled" => {
+                let _ = events::emit(
+                    &state.db,
+                    job.id,
+                    job.user_id,
+                    &job.kind,
+                    "cancelled",
+                    Some("cancelled"),
+                    None,
+                    "cancelled",
+                    json!({}),
+                )
+                .await;
+            }
+            Ok(Some(_)) => {
+                let summary = value
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("succeeded")
+                    .to_string();
+                let event_data = json!({
+                    "status": summary,
+                    "track_id": value.get("track_id").cloned().unwrap_or(Value::Null),
+                    "playlist_id": value.get("playlist_id").cloned().unwrap_or(Value::Null),
+                    "audio_id": value.get("audio_id").cloned().unwrap_or(Value::Null),
+                });
+                let _ = events::emit(
+                    &state.db,
+                    job.id,
+                    job.user_id,
+                    &job.kind,
+                    "succeeded",
+                    Some("done"),
+                    Some(100.0),
+                    &summary,
+                    event_data,
+                )
+                .await;
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    job_id = %job.id,
+                    "job lease was lost before completion; leaving it to the current owner"
+                );
+            }
+            Err(e) => {
                 tracing::error!(error = %e, job_id = %job.id, "cannot complete job");
             }
-            let summary = value
-                .get("status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("succeeded")
-                .to_string();
-            let event_data = json!({
-                "status": summary,
-                "track_id": value.get("track_id").cloned().unwrap_or(Value::Null),
-                "playlist_id": value.get("playlist_id").cloned().unwrap_or(Value::Null),
-                "audio_id": value.get("audio_id").cloned().unwrap_or(Value::Null),
-            });
-            let _ = events::emit(
-                &state.db,
-                job.id,
-                job.user_id,
-                &job.kind,
-                "succeeded",
-                Some("done"),
-                Some(100.0),
-                &summary,
-                event_data,
-            )
-            .await;
-        }
+        },
         Err(e) => {
             let cancelled = queue::is_cancelled(&state.db, job.id)
                 .await
                 .unwrap_or(false);
             if cancelled {
-                let _ = queue::mark_cancelled(&state.db, job.id).await;
+                let _ = queue::mark_cancelled(&state.db, job.id, worker_id).await;
                 let _ = events::emit(
                     &state.db,
                     job.id,
@@ -134,9 +198,13 @@ async fn process(state: &AppState, job: &JobRow, kind: JobKind, worker_id: &str)
             }
             let message = format!("{e:#}");
             let retry = kind.retryable_for_error(&message);
-            let status = queue::fail(&state.db, job.id, &message, retry)
+            let status = queue::fail(&state.db, job.id, worker_id, &message, retry)
                 .await
                 .unwrap_or("failed");
+            if status == "lost" {
+                tracing::warn!(job_id = %job.id, "job lease was lost before failure; not touching it");
+                return;
+            }
             let _ = events::emit(
                 &state.db,
                 job.id,

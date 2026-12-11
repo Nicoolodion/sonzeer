@@ -500,7 +500,6 @@ async fn run_fetch_inner(
     {
         let pre = verify::probe(&state.cfg, &result.path).await;
         if pre.codec.as_deref() != Some("flac") {
-            let _permit = state.ffmpeg_sem.acquire().await;
             if origin_codec.is_none() {
                 origin_codec = pre.codec.clone();
             }
@@ -510,9 +509,15 @@ async fn run_fetch_inner(
             } else {
                 Some("s16")
             };
-            if !verify::transcode(&state.cfg, &result.path, &conv, sample_fmt).await {
-                cleanup(&result.path).await;
-                bail!("transcode failed ({:?})", pre.codec);
+            {
+                // Scope the permit to the transcode only. Holding it while
+                // acquiring another below deadlocks once every ffmpeg permit
+                // is occupied by a job waiting for a second one.
+                let _permit = state.ffmpeg_sem.acquire().await;
+                if !verify::transcode(&state.cfg, &result.path, &conv, sample_fmt).await {
+                    cleanup(&result.path).await;
+                    bail!("transcode failed ({:?})", pre.codec);
+                }
             }
             cleanup(&result.path).await;
             tokio::fs::rename(&conv, &result.path).await?;
@@ -613,9 +618,7 @@ async fn run_fetch_inner(
     }
 
     let audio_id = Uuid::now_v7();
-    let content_hash = blake3::hash(&tokio::fs::read(&result.path).await?)
-        .to_hex()
-        .to_string();
+    let content_hash = hash_file(&result.path).await?;
     let key = if scope == "preview" {
         paths::preview_key(
             job.user_id
@@ -679,14 +682,30 @@ async fn run_fetch_inner(
         None => {
             // Identical content already exists for this track; keep that row.
             state.storage.delete(&key).await.ok();
-            sqlx::query_scalar(
-                "SELECT id FROM audio_files WHERE track_id = $1 AND content_hash = $2 LIMIT 1",
+            let existing: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT id, scope FROM audio_files
+                 WHERE track_id = $1 AND content_hash = $2 LIMIT 1",
             )
             .bind(track_id)
             .bind(&content_hash)
             .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| anyhow!("audio insert conflicted but no row found"))?
+            .await?;
+            let (existing_id, existing_scope) =
+                existing.ok_or_else(|| anyhow!("audio insert conflicted but no row found"))?;
+            if scope == "library" && existing_scope == "preview" {
+                // A byte-identical preview was filed first. Promote it so the
+                // library entitlement can actually stream it; otherwise the
+                // row stays preview-scoped and cleanup may delete the file.
+                sqlx::query(
+                    "UPDATE audio_files
+                     SET scope = 'library', status = 'ready', updated_at = now()
+                     WHERE id = $1",
+                )
+                .bind(existing_id)
+                .execute(&state.db)
+                .await?;
+            }
+            existing_id
         }
     };
 
@@ -831,6 +850,25 @@ async fn fetch_cover(state: &AppState, row: &TrackRow) -> Option<(Vec<u8>, Strin
 
 async fn cleanup(path: &Path) {
     let _ = tokio::fs::remove_file(path).await;
+    let _ = tokio::fs::remove_file(path.with_extension("conv.flac")).await;
+}
+
+/// Hash a file without loading it into memory. Large archive downloads run
+/// concurrently with the rest of the fetch pool, so `fs::read` could exhaust
+/// RAM on a few multi-hundred-megabyte files.
+async fn hash_file(path: &Path) -> Result<String> {
+    use tokio::io::AsyncReadExt;
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buf).await?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
 }
 
 fn explain(attempts: &[Value]) -> String {
@@ -1631,4 +1669,21 @@ pub async fn adopt_slskd_downloads(state: &AppState) -> Option<PathBuf> {
     let reported = pool.downloads_dir().await?;
     let path = PathBuf::from(reported);
     path.is_dir().then_some(path)
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::hash_file;
+
+    #[tokio::test]
+    async fn hashes_files_in_chunks_matching_blake3() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.bin");
+        let payload = vec![7u8; 3 * 1024 * 1024 + 17];
+        tokio::fs::write(&path, &payload).await.unwrap();
+        assert_eq!(
+            hash_file(&path).await.unwrap(),
+            blake3::hash(&payload).to_hex().to_string()
+        );
+    }
 }

@@ -11,6 +11,7 @@
     Shuffle,
     SkipBack,
     SkipForward,
+    Timer,
     Volume1,
     Volume2,
     VolumeX
@@ -23,13 +24,28 @@
   import { formatDuration, qualityLabel } from '$lib/audio/format';
   import { profile } from '$lib/stores/profile.svelte';
   import { player } from '$lib/stores/player.svelte';
+  import { SLEEP_MINUTES, sleep } from '$lib/stores/sleep.svelte';
   import { ui } from '$lib/stores/ui.svelte';
   import Cover from '$lib/components/music/Cover.svelte';
 
   const queryClient = useQueryClient();
   let dragging = $state(false);
   let dragValue = $state(0);
+  let sleepOpen = $state(false);
+  let lastNonZeroVolume = $state(0.8);
   const volumeValue = $derived(player.volume);
+
+  $effect(() => {
+    if (volumeValue > 0) lastNonZeroVolume = volumeValue;
+  });
+
+  const sleepLabel = $derived.by(() => {
+    if (sleep.mode === 'end-of-track') return 'End of track';
+    if (sleep.mode === 'off') return '';
+    const minutes = Math.floor(sleep.remaining / 60);
+    const seconds = sleep.remaining % 60;
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+  });
 
   const position = $derived(dragging ? dragValue : player.position);
   const duration = $derived(player.duration ?? player.item?.duration_ms ?? 0);
@@ -74,14 +90,18 @@
   }
 
   async function toggleMute() {
-    const next = volumeValue > 0 ? 0 : 0.8;
+    const next = volumeValue > 0 ? 0 : lastNonZeroVolume || 0.8;
     await playerApi.setVolume(next).catch(() => {});
+  }
+
+  async function toggleShuffle() {
+    await playerApi.toggleShuffle().catch((error) => toast.error(errorMessage(error)));
   }
 
   async function cycleRepeat() {
     const order = ['off', 'all', 'one'] as const;
     const nextMode = order[(order.indexOf(player.repeat) + 1) % order.length];
-    await playerApi.setRepeat(nextMode).catch(() => {});
+    await playerApi.setRepeat(nextMode).catch((error) => toast.error(errorMessage(error)));
   }
 
   async function toggleFavorite() {
@@ -132,12 +152,7 @@
 
     <div class="transport">
       <div class="buttons">
-        <button
-          class="icon"
-          class:on={player.shuffle}
-          onclick={() => playerApi.toggleShuffle()}
-          aria-label="Shuffle"
-        >
+        <button class="icon" class:on={player.shuffle} onclick={toggleShuffle} aria-label="Shuffle">
           <Shuffle size={15} />
         </button>
         <button class="icon" onclick={previous} aria-label="Previous"><SkipBack size={17} /></button
@@ -179,6 +194,56 @@
 
     <div class="side">
       {#if player.buffering}<span class="buffering">buffering</span>{/if}
+      <div class="sleep-wrap">
+        {#if sleep.active}
+          <span class="sleep-remaining tabular">{sleepLabel}</span>
+        {/if}
+        <button
+          class="icon"
+          class:on={sleep.active}
+          onclick={() => (sleepOpen = !sleepOpen)}
+          aria-label="Sleep timer"
+          aria-expanded={sleepOpen}
+        >
+          <Timer size={16} />
+        </button>
+        {#if sleepOpen}
+          <button
+            class="sleep-backdrop"
+            aria-label="Close sleep timer"
+            onclick={() => (sleepOpen = false)}
+          ></button>
+          <div class="sleep-menu panel" role="menu">
+            <p class="sleep-head">Sleep timer</p>
+            <button
+              role="menuitem"
+              class:on={sleep.mode === 'off'}
+              onclick={() => {
+                sleep.stop();
+                sleepOpen = false;
+              }}>Off</button
+            >
+            <button
+              role="menuitem"
+              class:on={sleep.mode === 'end-of-track'}
+              onclick={() => {
+                sleep.setEndOfTrack();
+                sleepOpen = false;
+              }}>End of track</button
+            >
+            {#each SLEEP_MINUTES as minutes (minutes)}
+              <button
+                role="menuitem"
+                class:on={sleep.mode === minutes}
+                onclick={() => {
+                  sleep.setMinutes(minutes);
+                  sleepOpen = false;
+                }}>{minutes} minutes</button
+              >
+            {/each}
+          </div>
+        {/if}
+      </div>
       <button
         class="icon"
         class:on={ui.queueOpen}
@@ -391,6 +456,61 @@
   .volume input {
     width: 76px;
     accent-color: var(--accent);
+  }
+  .sleep-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .sleep-remaining {
+    font-size: 10.5px;
+    color: var(--text-faint);
+  }
+  .sleep-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: default;
+  }
+  .sleep-menu {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 10px);
+    z-index: 56;
+    min-width: 168px;
+    display: grid;
+    gap: 1px;
+    padding: 6px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    box-shadow: var(--shadow-2);
+  }
+  .sleep-head {
+    margin: 4px 8px 6px;
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .sleep-menu button {
+    text-align: left;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .sleep-menu button:hover {
+    background: var(--surface-3);
+  }
+  .sleep-menu button.on {
+    color: var(--accent);
   }
   .buffering {
     font-size: 10px;

@@ -369,6 +369,12 @@ pub async fn add_tracks(
     let mut job_ids = Vec::new();
 
     let mut tx = state.db.begin().await?;
+    // Serialize concurrent adds on this playlist so two requests cannot pick
+    // the same base position and interleave tracks.
+    sqlx::query("SELECT 1 FROM playlists WHERE id = $1 FOR UPDATE")
+        .bind(playlist_id)
+        .execute(&mut *tx)
+        .await?;
     let mut position: i64 = sqlx::query_scalar(
         "SELECT COALESCE(max(position), 0) FROM playlist_tracks WHERE playlist_id = $1",
     )
@@ -502,6 +508,13 @@ pub async fn add_tracks(
         job_ids.push(job);
     }
 
+    if !added.is_empty() {
+        sqlx::query("UPDATE playlists SET updated_at = now() WHERE id = $1")
+            .bind(playlist_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
     tx.commit().await?;
     Ok(Json(AddTracksResult {
         added,
@@ -538,6 +551,12 @@ pub async fn remove_track(
             .await?,
         );
     }
+    if affected > 0 {
+        sqlx::query("UPDATE playlists SET updated_at = now() WHERE id = $1")
+            .bind(playlist_id)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(Json(
         serde_json::json!({"removed": affected > 0, "job_id": job_id}),
@@ -559,6 +578,13 @@ pub async fn reorder(
     let playlist = load_playlist(&state, playlist_id).await?;
     require_owner(&playlist, &user)?;
 
+    let mut tx = state.db.begin().await?;
+    // Lock and validate against the same snapshot we are about to write, so
+    // an add or remove between the check and the updates cannot slip in.
+    sqlx::query("SELECT 1 FROM playlists WHERE id = $1 FOR UPDATE")
+        .bind(playlist_id)
+        .execute(&mut *tx)
+        .await?;
     if let Some(if_match) = headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok()) {
         let current = playlist_etag(&state.db, playlist_id).await?;
         let provided = if_match.trim_matches('"');
@@ -574,7 +600,7 @@ pub async fn reorder(
         "SELECT track_id FROM playlist_tracks WHERE playlist_id = $1 ORDER BY position",
     )
     .bind(playlist_id)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
     let mut sorted = body.track_ids.clone();
     sorted.sort();
@@ -586,7 +612,6 @@ pub async fn reorder(
         ));
     }
 
-    let mut tx = state.db.begin().await?;
     for (index, track_id) in body.track_ids.iter().enumerate() {
         sqlx::query(
             "UPDATE playlist_tracks SET position = $3

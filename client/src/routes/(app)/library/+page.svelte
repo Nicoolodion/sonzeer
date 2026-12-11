@@ -6,7 +6,7 @@
   import { library as libraryApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
   import { queries } from '$lib/api/queries';
-  import type { Track } from '$lib/api/types';
+  import type { Album, Track } from '$lib/api/types';
   import AlbumCard from '$lib/components/music/AlbumCard.svelte';
   import TrackList from '$lib/components/music/TrackList.svelte';
   import EmptyState from '$lib/components/primitives/EmptyState.svelte';
@@ -31,13 +31,31 @@
     ...queries.library(profileId, { limit: 60, sort }),
     enabled: enabled && tab === 'songs'
   }));
+  // Albums and artists come from the whole library, not a single clamped page.
+  // Page through every cursor only while one of those tabs is open.
   const collection = createQuery(() => ({
-    ...queries.library(profileId, { limit: 200, sort: 'title' }),
-    enabled
+    queryKey: ['library', profileId, { collection: 'albums', sort: 'title' }],
+    queryFn: async () => {
+      const items: Track[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 500; page += 1) {
+        const response = await libraryApi.list({
+          limit: 200,
+          sort: 'title',
+          ...(cursor ? { cursor } : {})
+        });
+        items.push(...response.items);
+        cursor = response.next_cursor ?? null;
+        if (!cursor) break;
+      }
+      return items;
+    },
+    enabled: enabled && tab !== 'songs'
   }));
 
   let lastSort = '';
   let lastPageSignature = '';
+  let loadMoreToken = 0;
   $effect(() => {
     // Drop appended pages when the sort changes or the first page is
     // refetched with different tracks; otherwise the list could repeat a
@@ -48,6 +66,8 @@
       lastPageSignature = signature;
       extra = [];
       extraCursor = undefined;
+      loadingMore = false;
+      loadMoreToken += 1;
     }
   });
 
@@ -55,8 +75,8 @@
   const hasMore = $derived(extraCursor === undefined ? !!songs.data?.next_cursor : !!extraCursor);
 
   const libraryAlbums = $derived.by(() => {
-    const seen = new Map<string, import('$lib/api/types').Album>();
-    for (const track of collection.data?.items ?? []) {
+    const seen = new Map<string, Album>();
+    for (const track of collection.data ?? []) {
       if (track.album_id && track.album && !seen.has(track.album_id)) {
         seen.set(track.album_id, {
           id: track.album_id,
@@ -76,7 +96,7 @@
 
   const libraryArtists = $derived.by(() => {
     const seen = new Map<string, { id: string; name: string; count: number }>();
-    for (const track of collection.data?.items ?? []) {
+    for (const track of collection.data ?? []) {
       if (!track.artist_id || !track.artist) continue;
       const existing = seen.get(track.artist_id);
       if (existing) existing.count += 1;
@@ -95,15 +115,20 @@
   async function loadMore() {
     const cursor = extraCursor === undefined ? (songs.data?.next_cursor ?? null) : extraCursor;
     if (!cursor) return;
+    const token = ++loadMoreToken;
+    const requestSort = sort;
     loadingMore = true;
     try {
-      const page = await libraryApi.list({ limit: 60, sort, cursor });
+      const page = await libraryApi.list({ limit: 60, sort: requestSort, cursor });
+      // A sort change resets the list while this request is in flight; never
+      // append a page that belongs to the previous ordering.
+      if (token !== loadMoreToken || requestSort !== sort) return;
       extra = [...extra, ...page.items];
       extraCursor = page.next_cursor ?? null;
     } catch (error) {
-      toast.error(errorMessage(error));
+      if (token === loadMoreToken) toast.error(errorMessage(error));
     } finally {
-      loadingMore = false;
+      if (token === loadMoreToken) loadingMore = false;
     }
   }
 </script>
@@ -153,13 +178,29 @@
       {/if}
     {/if}
   {:else if tab === 'albums'}
-    <div class="grid">
-      {#each libraryAlbums as album (album.id)}
-        <AlbumCard {album} />
-      {:else}
-        <EmptyState title="No albums yet" detail="Saved tracks bring their albums with them." />
-      {/each}
-    </div>
+    {#if collection.isLoading}
+      <div class="loading"><Spinner /></div>
+    {:else if collection.isError}
+      <p class="hint">
+        Could not load albums. {errorMessage(collection.error)}
+        <button class="more-link" onclick={() => collection.refetch()}>Try again</button>
+      </p>
+    {:else}
+      <div class="grid">
+        {#each libraryAlbums as album (album.id)}
+          <AlbumCard {album} />
+        {:else}
+          <EmptyState title="No albums yet" detail="Saved tracks bring their albums with them." />
+        {/each}
+      </div>
+    {/if}
+  {:else if collection.isLoading}
+    <div class="loading"><Spinner /></div>
+  {:else if collection.isError}
+    <p class="hint">
+      Could not load artists. {errorMessage(collection.error)}
+      <button class="more-link" onclick={() => collection.refetch()}>Try again</button>
+    </p>
   {:else}
     <div class="artists">
       {#each libraryArtists as artist (artist.id)}
@@ -267,6 +308,20 @@
   }
   .link:hover {
     color: var(--accent);
+  }
+  .hint {
+    color: var(--text-faint);
+    font-size: 13px;
+  }
+  .more-link {
+    margin-left: 8px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    text-decoration: underline;
   }
   .grid {
     display: grid;

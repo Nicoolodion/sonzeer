@@ -9,16 +9,26 @@ on:
       - 'Server/docs/openapi.json'
       - 'scripts/version.sh'
       - '.github/workflows/client.yml'
+    paths-ignore:
+      - '**/*.md'
   pull_request:
     paths:
       - 'client/**'
       - 'Server/docs/openapi.json'
       - 'scripts/version.sh'
       - '.github/workflows/client.yml'
+    paths-ignore:
+      - '**/*.md'
+  # Nightly installers only. Packaging is far too expensive to run per commit:
+  # the desktop matrix (Windows is billed 2x), Android NDK build and release
+  # publishing are gated to tags, manual runs and this daily schedule.
+  schedule:
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
+# Keep the event in the group so a push to main cannot cancel the nightly run.
 concurrency:
-  group: client-${{ github.ref }}
+  group: client-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
@@ -132,6 +142,7 @@ jobs:
 
   desktop:
     name: Desktop (${{ matrix.label }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     strategy:
       fail-fast: false
       matrix:
@@ -201,9 +212,11 @@ jobs:
 
   android:
     name: Android APK
-    # Built by default. Set the repository variable ENABLE_ANDROID=false to
-    # skip it (for example while the mobile audio backend is being reworked).
-    if: vars.ENABLE_ANDROID != 'false'
+    # Nightly/tag builds only. Set the repository variable ENABLE_ANDROID=false
+    # to skip it (for example while the mobile audio backend is being reworked).
+    if: |
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) &&
+      vars.ENABLE_ANDROID != 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -297,8 +310,11 @@ jobs:
     needs: [web, core, e2e, desktop, android]
     if: |
       always() &&
-      (needs.web.result == 'success' || needs.desktop.result == 'success') &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      (
+        startsWith(github.ref, 'refs/tags/v') ||
+        (github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
+      ) &&
+      (needs.web.result == 'success' || needs.desktop.result == 'success')
     permissions:
       contents: write
     defaults:
@@ -314,6 +330,19 @@ jobs:
           set -euo pipefail
           if [ -d artifacts/web-build ]; then
             (cd artifacts/web-build && zip -qr ../../sonzeer-web.zip .)
+          fi
+
+      - name: Drop stale nightly assets
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release view nightly --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+              while IFS= read -r asset; do
+                gh release delete-asset nightly "$asset" --repo "$GITHUB_REPOSITORY" --yes
+              done
           fi
 
       - name: Update nightly prerelease (main)

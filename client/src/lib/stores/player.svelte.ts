@@ -2,6 +2,8 @@ import type { PlayerPosition, PlayerSnapshot, QueueItem, RepeatMode } from '$lib
 
 /** Mirror of the Rust player. Commands go through `api/client.player`. */
 class PlayerStore {
+  private favoriteOverrides = new Map<string, boolean>();
+
   queue = $state<QueueItem[]>([]);
   order = $state<number[]>([]);
   current = $state<number | null>(null);
@@ -45,6 +47,7 @@ class PlayerStore {
     this.shuffle = snapshot.shuffle;
     this.repeat = snapshot.repeat;
     this.quality = snapshot.quality;
+    this.applyFavoriteOverrides();
   }
 
   applyPosition(position: PlayerPosition): void {
@@ -69,12 +72,36 @@ class PlayerStore {
     this.current = payload.current;
     this.shuffle = payload.shuffle;
     this.repeat = payload.repeat;
+    this.applyFavoriteOverrides();
   }
 
   setFavorite(trackId: string, favorite: boolean): void {
+    this.favoriteOverrides.set(trackId, favorite);
     this.queue = this.queue.map((item) =>
       item.track_id === trackId ? { ...item, is_favorite: favorite } : item
     );
+  }
+
+  /**
+   * Drop an optimistic favorite override once a server value is authoritative
+   * for that track (for example after a refetch confirms it).
+   */
+  dropFavoriteOverride(trackId: string): void {
+    this.favoriteOverrides.delete(trackId);
+  }
+
+  private applyFavoriteOverrides(): void {
+    if (this.favoriteOverrides.size === 0) return;
+    this.queue = this.queue.map((item) => {
+      const override = this.favoriteOverrides.get(item.track_id);
+      if (override === undefined) return item;
+      if (item.is_favorite === override) {
+        // The authoritative snapshot already matches; stop overriding it.
+        this.favoriteOverrides.delete(item.track_id);
+        return item;
+      }
+      return { ...item, is_favorite: override };
+    });
   }
 
   fail(message: string | null): void {
@@ -88,6 +115,7 @@ class PlayerStore {
     this.playing = false;
     this.position = 0;
     this.duration = null;
+    this.favoriteOverrides.clear();
   }
 }
 

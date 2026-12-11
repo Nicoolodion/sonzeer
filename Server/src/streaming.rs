@@ -82,8 +82,9 @@ async fn check_access(state: &AppState, user: &AuthUser, audio: &AudioRow) -> Re
     Err(AppError::not_entitled())
 }
 
-fn meta_for(state: &AppState, audio: &AudioRow, size: u64) -> StreamMeta {
-    let modified = std::fs::metadata(state.storage.absolute(&audio.storage_path))
+async fn meta_for(state: &AppState, audio: &AudioRow, size: u64) -> StreamMeta {
+    let modified = tokio::fs::metadata(state.storage.absolute(&audio.storage_path))
+        .await
         .and_then(|m| m.modified())
         .ok();
     StreamMeta {
@@ -107,7 +108,7 @@ async fn stream_audio(
         .await
         .map(|m| m.len())
         .unwrap_or(audio.size_bytes.max(0) as u64);
-    let mut meta = meta_for(state, &audio, size);
+    let mut meta = meta_for(state, &audio, size).await;
     meta.disposition = disposition;
     stream::serve(
         state.storage.as_ref(),

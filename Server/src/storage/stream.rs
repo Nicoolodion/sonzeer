@@ -165,7 +165,7 @@ pub async fn serve(
     head: bool,
 ) -> Result<Response, AppError> {
     let path = storage.absolute(key);
-    if !path.is_file() {
+    if tokio::fs::metadata(&path).await.is_err() {
         return Err(AppError::not_found(
             "audio_not_ready",
             "Audio file is missing",

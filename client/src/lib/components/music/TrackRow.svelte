@@ -1,6 +1,6 @@
 <script lang="ts">
   import { useQueryClient } from '@tanstack/svelte-query';
-  import { Heart, MoreHorizontal, Pause, Play } from 'lucide-svelte';
+  import { Heart, MoreHorizontal, Play } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
   import { library, player as playerApi } from '$lib/api/client';
@@ -147,7 +147,7 @@
     {#if isCurrent && player.playing}
       <span class="equalizer"><span></span><span></span><span></span><span></span></span>
     {:else if isCurrent}
-      <Pause size={15} />
+      <Play size={15} />
     {:else}
       <span class="num">{index + 1}</span>
       <Play size={15} class="hover-play" />

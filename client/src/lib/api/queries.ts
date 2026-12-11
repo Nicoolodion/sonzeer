@@ -100,39 +100,77 @@ export function invalidateFavorite(client: QueryClient, profileId: string): void
   }
 }
 
+interface PendingInvalidations {
+  keys: Map<string, readonly unknown[]>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const INVALIDATION_DEBOUNCE_MS = 500;
+const pendingByClient = new WeakMap<QueryClient, PendingInvalidations>();
+
+function isTerminal(event: JobEvent): boolean {
+  return event.state === 'succeeded' || event.state === 'failed' || event.state === 'cancelled';
+}
+
+/**
+ * Collect query keys per client and flush them once per burst. A 200-track
+ * fetch emits hundreds of events that map onto the same handful of families,
+ * so deduplicating here avoids thousands of invalidations.
+ */
+function scheduleInvalidation(client: QueryClient, queryKey: readonly unknown[]): void {
+  let pending = pendingByClient.get(client);
+  if (!pending) {
+    pending = { keys: new Map(), timer: null };
+    pendingByClient.set(client, pending);
+  }
+  pending.keys.set(JSON.stringify(queryKey), queryKey);
+  if (pending.timer) return;
+  pending.timer = setTimeout(() => {
+    pending.timer = null;
+    const keys = [...pending.keys.values()];
+    pending.keys.clear();
+    for (const key of keys) {
+      void client.invalidateQueries({ queryKey: key });
+    }
+  }, INVALIDATION_DEBOUNCE_MS);
+}
+
 /** Map a job event onto the caches it can invalidate. */
 export function invalidateForJob(client: QueryClient, profileId: string, event: JobEvent): void {
+  // Running/queued events only report progress; the only visible change is
+  // the job's own status row. Everything else waits for a terminal event.
+  if (!isTerminal(event)) {
+    scheduleInvalidation(client, ['jobs', profileId]);
+    return;
+  }
+
   const trackId = event.track_id ?? null;
   const playlistId =
     event.playlist_id ?? (event.data as Record<string, unknown> | undefined)?.playlist_id;
 
   if (trackId) {
-    void client.invalidateQueries({ queryKey: ['track', profileId, trackId] });
+    scheduleInvalidation(client, ['track', profileId, trackId]);
   }
   if (playlistId && typeof playlistId === 'string') {
-    void client.invalidateQueries({ queryKey: ['playlist', profileId, playlistId] });
-    void client.invalidateQueries({ queryKey: ['playlist-tracks', profileId, playlistId] });
-    void client.invalidateQueries({ queryKey: ['playlists', profileId] });
+    scheduleInvalidation(client, ['playlist', profileId, playlistId]);
+    scheduleInvalidation(client, ['playlist-tracks', profileId, playlistId]);
+    scheduleInvalidation(client, ['playlists', profileId]);
   }
   if (event.kind === 'fetch_audio' || event.kind === 'promote_preview') {
-    void client.invalidateQueries({ queryKey: ['library', profileId] });
-    void client.invalidateQueries({ queryKey: ['favorites', profileId] });
+    scheduleInvalidation(client, ['library', profileId]);
+    scheduleInvalidation(client, ['favorites', profileId]);
     // A track may belong to several playlists and the fetch job does not carry
     // every playlist id. Refresh all open playlist lists when a track becomes
     // ready so their availability/quality updates without reopening the view.
-    if (event.state === 'succeeded' || event.state === 'failed') {
-      void client.invalidateQueries({ queryKey: ['playlist-tracks', profileId] });
-      void client.invalidateQueries({ queryKey: ['playlist', profileId] });
-      void client.invalidateQueries({ queryKey: ['playlists', profileId] });
-      void client.invalidateQueries({ queryKey: ['album-tracks', profileId] });
-      void client.invalidateQueries({ queryKey: ['artist-tracks', profileId] });
-      void client.invalidateQueries({ queryKey: ['search', profileId] });
-    }
+    scheduleInvalidation(client, ['playlist-tracks', profileId]);
+    scheduleInvalidation(client, ['playlist', profileId]);
+    scheduleInvalidation(client, ['playlists', profileId]);
+    scheduleInvalidation(client, ['album-tracks', profileId]);
+    scheduleInvalidation(client, ['artist-tracks', profileId]);
+    scheduleInvalidation(client, ['search', profileId]);
   }
   if (event.kind === 'fetch_preview') {
-    void client.invalidateQueries({ queryKey: ['previews', profileId] });
+    scheduleInvalidation(client, ['previews', profileId]);
   }
-  if (event.state === 'succeeded' || event.state === 'failed' || event.state === 'cancelled') {
-    void client.invalidateQueries({ queryKey: ['jobs', profileId] });
-  }
+  scheduleInvalidation(client, ['jobs', profileId]);
 }

@@ -2,6 +2,7 @@
 //! true origin and transcodes to an honest 16-bit FLAC.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use serde_json::Value;
@@ -13,6 +14,8 @@ use crate::config::Config;
 use crate::fuzzy::token_set_ratio;
 
 const MAX_SEC: f64 = 15.0 * 60.0;
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(45);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const BAD_TITLE: &[&str] = &["full album", "playlist", "mix", "compilation", "best of"];
 
 pub struct YtDlp<'a> {
@@ -38,10 +41,18 @@ impl YtDlp<'_> {
         cmd.args(["--dump-single-json", "--flat-playlist", "-J"])
             .arg(query);
         self.base_args(&mut cmd);
-        let output = match cmd.output().await {
-            Ok(o) => o,
-            Err(e) => {
+        cmd.kill_on_drop(true);
+        let output = match tokio::time::timeout(SEARCH_TIMEOUT, cmd.output()).await {
+            Ok(Ok(o)) => o,
+            Ok(Err(e)) => {
                 tracing::warn!(error = %e, "yt-dlp is not runnable");
+                return Vec::new();
+            }
+            Err(_) => {
+                tracing::warn!(
+                    timeout_secs = SEARCH_TIMEOUT.as_secs(),
+                    "yt-dlp search timed out"
+                );
                 return Vec::new();
             }
         };
@@ -118,18 +129,33 @@ impl YtDlp<'_> {
             .to_string();
         note(format!("{engine} {score:.2} · {title}"));
 
-        std::fs::create_dir_all(self.workdir).ok();
+        tokio::fs::create_dir_all(self.workdir).await.ok();
         let template = format!("{}.%(ext)s", dest.display());
         let mut cmd = Command::new("yt-dlp");
         cmd.args(["-f", "bestaudio/best", "-o", &template, "--no-progress"])
             .arg(url);
         self.base_args(&mut cmd);
-        let output = cmd.output().await?;
+        cmd.kill_on_drop(true);
+        let output = match tokio::time::timeout(DOWNLOAD_TIMEOUT, cmd.output()).await {
+            Ok(Ok(o)) => o,
+            Ok(Err(e)) => return Err(e.into()),
+            Err(_) => {
+                return Err(anyhow!(
+                    "yt-dlp download timed out after {}s",
+                    DOWNLOAD_TIMEOUT.as_secs()
+                ))
+            }
+        };
         if !output.status.success() {
             return Ok(None);
         }
 
-        let Some(downloaded) = find_output(dest) else {
+        let probe = dest.to_path_buf();
+        let Some(downloaded) = tokio::task::spawn_blocking(move || find_output(&probe))
+            .await
+            .ok()
+            .flatten()
+        else {
             return Ok(None);
         };
         if downloaded != dest {

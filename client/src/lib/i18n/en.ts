@@ -68,7 +68,15 @@ export const messages = {
   player: {
     nowPlaying: 'Now playing',
     queueEmpty: 'The queue is empty',
-    buffering: 'Buffering'
+    buffering: 'Buffering',
+    sleepTimer: 'Sleep timer',
+    sleepOff: 'Off',
+    sleepEndOfTrack: 'End of track',
+    sleepMinutes: '{n} minutes',
+    queueSave: 'Save as playlist',
+    queuePlaylistName: 'Playlist name',
+    queueMoveUp: 'Move up',
+    queueMoveDown: 'Move down'
   },
   activity: {
     title: 'Activity',

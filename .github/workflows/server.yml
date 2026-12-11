@@ -7,12 +7,20 @@ on:
     paths:
       - "Server/**"
       - ".github/workflows/server.yml"
+    paths-ignore:
+      - "**/*.md"
   pull_request:
     paths:
       - "Server/**"
       - ".github/workflows/server.yml"
       - "deploy/**"
+    paths-ignore:
+      - "**/*.md"
   workflow_dispatch:
+
+concurrency:
+  group: server-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

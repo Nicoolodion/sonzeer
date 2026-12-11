@@ -16,7 +16,7 @@
 <div class="card">
   <a class="link" href={`/playlists/${playlist.id}`}>
     <div class="mosaic">
-      <Cover kind="playlist" id={playlist.id} size={512} alt={playlist.name} />
+      <Cover kind="playlist" id={playlist.id} size={256} alt={playlist.name} />
     </div>
     <p class="title">{playlist.name}</p>
     <p class="sub">

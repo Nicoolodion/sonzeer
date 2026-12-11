@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 use axum::http::HeaderMap;
 use tokio::sync::Mutex;
 
+/// Hard ceiling on tracked keys. Keeping the map small matters because login
+/// keys are attacker-controlled (any username creates a key).
+const MAX_KEYS: usize = 20_000;
+
 tokio::task_local! {
     /// Peer address installed by the request-context middleware.
     pub static PEER_IP: Option<IpAddr>;
@@ -31,9 +35,18 @@ impl RateLimiter {
     /// Returns true when the request is allowed.
     pub async fn check(&self, key: &str, limit: u32, window: Duration) -> bool {
         let mut map = self.inner.lock().await;
-        if map.len() > 20_000 {
+        if map.len() >= MAX_KEYS {
             let now = Instant::now();
             map.retain(|_, (start, _)| now.duration_since(*start) < window);
+            // Still full after pruning: evict everything rather than grow
+            // without bound. This briefly resets limits but keeps memory flat.
+            if map.len() >= MAX_KEYS {
+                tracing::warn!(
+                    keys = map.len(),
+                    "rate limiter saturated; resetting window map"
+                );
+                map.clear();
+            }
         }
         let now = Instant::now();
         let entry = map.entry(key.to_string()).or_insert((now, 0));
@@ -72,16 +85,17 @@ impl Default for RateLimiter {
 pub fn client_ip(headers: &HeaderMap, trust_proxy: bool) -> String {
     if trust_proxy {
         if let Some(v) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(first) = v.split(',').next() {
-                let trimmed = first.trim();
-                if !trimmed.is_empty() {
-                    return trimmed.to_string();
+            // The rightmost entry is the hop appended by our own proxy; the
+            // leftmost entries are client-supplied and therefore spoofable.
+            if let Some(last) = v.split(',').next_back() {
+                if let Ok(ip) = last.trim().parse::<IpAddr>() {
+                    return ip.to_string();
                 }
             }
         }
         if let Some(real) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
-            if !real.is_empty() {
-                return real.to_string();
+            if let Ok(ip) = real.trim().parse::<IpAddr>() {
+                return ip.to_string();
             }
         }
     }
@@ -91,4 +105,38 @@ pub fn client_ip(headers: &HeaderMap, trust_proxy: bool) -> String {
     // Without `ConnectInfo` there is no trustworthy peer address. A shared
     // "unknown" key is stricter than honouring spoofable headers.
     "unknown".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", value.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn forwarded_for_uses_the_rightmost_hop() {
+        // `next_back` is the hop our own proxy appended; earlier values are
+        // client-supplied and must not be trusted.
+        assert_eq!(
+            client_ip(&headers("203.0.113.9, 10.0.0.5"), true),
+            "10.0.0.5"
+        );
+    }
+
+    #[test]
+    fn invalid_forwarded_values_are_ignored() {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "not-an-ip".parse().unwrap());
+        h.insert("x-real-ip", "198.51.100.7".parse().unwrap());
+        assert_eq!(client_ip(&h, true), "198.51.100.7");
+    }
+
+    #[test]
+    fn untrusted_proxy_headers_are_ignored() {
+        assert_eq!(client_ip(&headers("203.0.113.9"), false), "unknown");
+    }
 }

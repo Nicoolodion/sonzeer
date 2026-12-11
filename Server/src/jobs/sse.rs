@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use futures_util::{stream, StreamExt};
+use futures_util::{future, stream, StreamExt};
 use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
@@ -32,17 +32,21 @@ fn build_response(
             .into_iter()
             .map(|e| Ok::<Event, Infallible>(to_event(&e))),
     );
-    let live = BroadcastStream::new(rx).filter_map(move |item| {
-        let predicate = predicate.clone();
-        async move {
-            match item {
-                Ok(event) if event.id > min_live_id && predicate(&event) => {
-                    Some(Ok::<Event, Infallible>(to_event(&event)))
+    let live = BroadcastStream::new(rx)
+        // A lagged receiver cannot be repaired in place: end the stream so
+        // the client reconnects with `Last-Event-ID` and replays the gap.
+        .take_while(|item| future::ready(item.is_ok()))
+        .filter_map(move |item| {
+            let predicate = predicate.clone();
+            async move {
+                match item {
+                    Ok(event) if event.id > min_live_id && predicate(&event) => {
+                        Some(Ok::<Event, Infallible>(to_event(&event)))
+                    }
+                    _ => None,
                 }
-                _ => None,
             }
-        }
-    });
+        });
     Sse::new(replay_stream.chain(live))
         .keep_alive(
             KeepAlive::new()
@@ -54,7 +58,19 @@ fn build_response(
 
 pub async fn job_stream(state: AppState, job_id: Uuid, last_id: i64) -> Result<Response, AppError> {
     let rx = state.events.subscribe();
-    let replay = events::replay_job_events(&state.db, job_id, last_id, 500).await?;
+    let mut replay = Vec::new();
+    let mut cursor = last_id;
+    loop {
+        let page = events::replay_job_events(&state.db, job_id, cursor, 500).await?;
+        let got = page.len();
+        if let Some(last) = page.last() {
+            cursor = last.id;
+        }
+        replay.extend(page);
+        if got < 500 || replay.len() >= 10_000 {
+            break;
+        }
+    }
     let min = replay.last().map(|e| e.id).unwrap_or(last_id);
     let predicate: Arc<dyn Fn(&JobEvent) -> bool + Send + Sync> =
         Arc::new(move |e: &JobEvent| e.job_id == job_id);
@@ -67,7 +83,19 @@ pub async fn user_stream(
     last_id: i64,
 ) -> Result<Response, AppError> {
     let rx = state.events.subscribe();
-    let replay = events::replay_user_events(&state.db, user_id, last_id, 500).await?;
+    let mut replay = Vec::new();
+    let mut cursor = last_id;
+    loop {
+        let page = events::replay_user_events(&state.db, user_id, cursor, 500).await?;
+        let got = page.len();
+        if let Some(last) = page.last() {
+            cursor = last.id;
+        }
+        replay.extend(page);
+        if got < 500 || replay.len() >= 10_000 {
+            break;
+        }
+    }
     let min = replay.last().map(|e| e.id).unwrap_or(last_id);
     let predicate: Arc<dyn Fn(&JobEvent) -> bool + Send + Sync> =
         Arc::new(move |e: &JobEvent| e.user_id == Some(user_id));
@@ -80,7 +108,19 @@ pub async fn playlist_stream(
     last_id: i64,
 ) -> Result<Response, AppError> {
     let rx = state.events.subscribe();
-    let replay = events::replay_playlist_events(&state.db, playlist_id, last_id, 500).await?;
+    let mut replay = Vec::new();
+    let mut cursor = last_id;
+    loop {
+        let page = events::replay_playlist_events(&state.db, playlist_id, cursor, 500).await?;
+        let got = page.len();
+        if let Some(last) = page.last() {
+            cursor = last.id;
+        }
+        replay.extend(page);
+        if got < 500 || replay.len() >= 10_000 {
+            break;
+        }
+    }
     let min = replay.last().map(|e| e.id).unwrap_or(last_id);
     let predicate: Arc<dyn Fn(&JobEvent) -> bool + Send + Sync> = Arc::new(move |e: &JobEvent| {
         e.playlist_id == Some(playlist_id)

@@ -9,6 +9,7 @@ class UIStore {
   theme = $state<ThemeMode>('system');
   motion = $state<MotionMode>('system');
   density = $state<'comfortable' | 'compact'>('comfortable');
+  scrobble = $state(true);
   systemReduced = $state(false);
   systemDark = $state(true);
   sidebarOpen = $state(true);
@@ -32,6 +33,7 @@ class UIStore {
     this.theme = prefs.theme;
     this.motion = prefs.motion;
     this.density = prefs.density;
+    this.scrobble = prefs.scrobble;
     this.applyDocument();
   }
 

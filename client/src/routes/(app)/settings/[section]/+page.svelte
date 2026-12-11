@@ -1,11 +1,17 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { useQueryClient } from '@tanstack/svelte-query';
   import { toast } from 'svelte-sonner';
 
-  import { auth, core, profiles as profilesApi, spotify } from '$lib/api/client';
+  import {
+    auth,
+    core,
+    player as playerApi,
+    profiles as profilesApi,
+    spotify
+  } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
   import type {
     CacheStats,
@@ -45,13 +51,10 @@
   let newPassword = $state('');
   let busy = $state(false);
 
-  onMount(() => {
-    void load();
-  });
-
   onDestroy(() => stopSpotifyWatch?.());
 
   let loadedSection = '';
+  let loadSeq = 0;
   $effect(() => {
     if (loadedSection !== section) {
       loadedSection = section;
@@ -60,35 +63,102 @@
   });
 
   async function load() {
+    const seq = ++loadSeq;
+    const target = section;
     try {
-      prefs = await core.prefs();
-      if (section === 'profiles') {
+      const nextPrefs = await core.prefs();
+      if (seq !== loadSeq) return;
+      prefs = nextPrefs;
+      if (target === 'profiles') {
         const list = await profilesApi.list();
+        if (seq !== loadSeq) return;
         servers = list.items;
       }
-      if (section === 'cache') stats = await core.cacheStats();
-      if (section === 'about') diagnostics = await core.diagnostics();
-      if (section === 'spotify') spotifyStatus = await spotify.status().catch(() => null);
-      if (section === 'account') {
+      if (target === 'cache') {
+        const nextStats = await core.cacheStats();
+        if (seq !== loadSeq) return;
+        stats = nextStats;
+      }
+      if (target === 'about') {
+        const nextDiagnostics = await core.diagnostics();
+        if (seq !== loadSeq) return;
+        diagnostics = nextDiagnostics;
+      }
+      if (target === 'spotify') {
+        const status = await spotify.status().catch(() => null);
+        if (seq !== loadSeq) return;
+        spotifyStatus = status;
+      }
+      if (target === 'account') {
         try {
           const { apiRequest } = await import('$lib/api/client');
           const response = await apiRequest<{ items: Array<Record<string, unknown>> }>(
             'GET',
             '/api/v1/auth/sessions'
           );
+          if (seq !== loadSeq) return;
           sessions = response.body.items ?? [];
         } catch {
-          sessions = [];
+          if (seq === loadSeq) sessions = [];
         }
       }
+    } catch (error) {
+      if (seq === loadSeq) toast.error(errorMessage(error));
+    }
+  }
+
+  async function patch(patchValue: Partial<Preferences>) {
+    try {
+      await savePreferences(patchValue);
+      prefs = await core.prefs();
     } catch (error) {
       toast.error(errorMessage(error));
     }
   }
 
-  async function patch(patchValue: Partial<Preferences>) {
-    await savePreferences(patchValue);
-    prefs = await core.prefs();
+  async function setQuality(quality: Preferences['quality']) {
+    try {
+      await patch({ quality });
+      await playerApi.setQuality(quality);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
+  async function onSwitchProfile(id: string) {
+    try {
+      await switchProfile(id);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
+  async function onSignOut() {
+    try {
+      await signOut(queryClient);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
+  async function clearCovers() {
+    try {
+      await core.clearCovers();
+      stats = await core.cacheStats();
+      toast.success('Cover cache cleared');
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
+  async function checkSession() {
+    try {
+      const { apiRequest } = await import('$lib/api/client');
+      await apiRequest('GET', '/api/v1/auth/me');
+      toast.success('Session is valid');
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
   }
 
   async function removeServer(id: string) {
@@ -177,7 +247,7 @@
             </div>
             <div class="row">
               {#if server.id !== profile.profile?.id}
-                <Button variant="ghost" size="sm" onclick={() => switchProfile(server.id)}
+                <Button variant="ghost" size="sm" onclick={() => onSwitchProfile(server.id)}
                   >Switch</Button
                 >
               {/if}
@@ -251,9 +321,7 @@
           <select
             value={prefs?.quality ?? 'best'}
             onchange={(event) =>
-              patch({
-                quality: (event.target as HTMLSelectElement).value as Preferences['quality']
-              })}
+              void setQuality((event.target as HTMLSelectElement).value as Preferences['quality'])}
           >
             <option value="best">Best available</option>
             <option value="lossless">Lossless</option>
@@ -305,22 +373,8 @@
           </select>
         </label>
         <div class="row">
-          <Button
-            variant="ghost"
-            onclick={async () => {
-              await core.clearCovers();
-              stats = await core.cacheStats();
-              toast.success('Cover cache cleared');
-            }}>Clear covers</Button
-          >
-          <Button
-            variant="ghost"
-            onclick={async () => {
-              const { apiRequest } = await import('$lib/api/client');
-              await apiRequest('GET', '/api/v1/auth/me');
-              toast.success('Session is valid');
-            }}>Check session</Button
-          >
+          <Button variant="ghost" onclick={clearCovers}>Clear covers</Button>
+          <Button variant="ghost" onclick={checkSession}>Check session</Button>
         </div>
         <p class="hint">
           There are no downloads. Playback buffers in memory; this cache only stores cover art.
@@ -365,7 +419,7 @@
           </ul>
         {/if}
       </div>
-      <Button variant="danger" onclick={() => signOut(queryClient)}>Sign out</Button>
+      <Button variant="danger" onclick={onSignOut}>Sign out</Button>
     {:else if section === 'spotify'}
       <h2 class="editorial">Spotify</h2>
       <div class="group">

@@ -35,6 +35,18 @@
     await playerApi.toggle().catch((error) => toast.error(errorMessage(error)));
   }
 
+  async function next() {
+    await playerApi.next().catch((error) => toast.error(errorMessage(error)));
+  }
+
+  async function previous() {
+    await playerApi.previous().catch((error) => toast.error(errorMessage(error)));
+  }
+
+  async function toggleShuffle() {
+    await playerApi.toggleShuffle().catch((error) => toast.error(errorMessage(error)));
+  }
+
   async function toggleFavorite() {
     const item = player.item;
     if (!item) return;
@@ -58,7 +70,9 @@
 
   async function cycleRepeat() {
     const order = ['off', 'all', 'one'] as const;
-    await playerApi.setRepeat(order[(order.indexOf(player.repeat) + 1) % 3]).catch(() => {});
+    await playerApi
+      .setRepeat(order[(order.indexOf(player.repeat) + 1) % 3])
+      .catch((error) => toast.error(errorMessage(error)));
   }
 </script>
 
@@ -125,15 +139,10 @@
     </div>
 
     <div class="controls">
-      <button
-        class="icon"
-        class:on={player.shuffle}
-        onclick={() => playerApi.toggleShuffle()}
-        aria-label="Shuffle"
-      >
+      <button class="icon" class:on={player.shuffle} onclick={toggleShuffle} aria-label="Shuffle">
         <Shuffle size={18} />
       </button>
-      <button class="icon big" onclick={() => playerApi.previous()} aria-label="Previous"
+      <button class="icon big" onclick={previous} aria-label="Previous"
         ><SkipBack size={24} /></button
       >
       <button class="play" onclick={toggle} aria-label={player.playing ? 'Pause' : 'Play'}>
@@ -142,9 +151,7 @@
             fill="currentColor"
           />{/if}
       </button>
-      <button class="icon big" onclick={() => playerApi.next()} aria-label="Next"
-        ><SkipForward size={24} /></button
-      >
+      <button class="icon big" onclick={next} aria-label="Next"><SkipForward size={24} /></button>
       <button
         class="icon"
         class:on={player.repeat !== 'off'}

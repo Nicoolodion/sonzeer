@@ -17,44 +17,91 @@
     radius?: string;
   } = $props();
 
+  let container = $state<HTMLDivElement | null>(null);
+  let visible = $state(false);
   let src = $state<string | null>(null);
+  let srcFor = $state<string | null>(null);
   let failed = $state(false);
+  const currentKey = $derived(`${kind}:${id ?? ''}:${url ?? ''}:${size}`);
+  // Non-reactive: only used to skip duplicate IPC calls for the same art.
+  let loadedKey: string | null = null;
+  let requestId = 0;
 
   $effect(() => {
-    let cancelled = false;
+    const node = container;
+    if (!node) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      visible = true;
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          visible = true;
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
     const currentKind = kind;
     const currentId = id;
     const currentUrl = url;
+    const currentSize = size;
+    const key = currentKey;
+
     failed = false;
-    if (!isTauri() || (!currentId && !currentUrl)) {
+    if (!visible || !isTauri() || (!currentId && !currentUrl)) {
       src = null;
+      srcFor = null;
+      loadedKey = null;
       return;
     }
+    if (loadedKey === key) {
+      srcFor = key;
+      return;
+    }
+
+    // Drop the previous image immediately so stale art never flashes while
+    // the new request is in flight.
+    src = null;
+    srcFor = null;
+    loadedKey = null;
+    const request = ++requestId;
+
     void (async () => {
       try {
         const info = await core.cover(
           currentKind,
           currentId ?? undefined,
           currentUrl ?? undefined,
-          size
+          currentSize
         );
         const { convertFileSrc } = await import('@tauri-apps/api/core');
-        if (!cancelled) src = convertFileSrc(info.path);
+        if (request !== requestId) return;
+        loadedKey = key;
+        srcFor = key;
+        src = convertFileSrc(info.path);
       } catch {
-        if (!cancelled) {
-          src = null;
-          failed = true;
-        }
+        if (request !== requestId) return;
+        src = null;
+        srcFor = null;
+        failed = true;
       }
     })();
+
     return () => {
-      cancelled = true;
+      if (request === requestId) requestId++;
     };
   });
 </script>
 
-<div class="cover" style={`border-radius:${radius}; aspect-ratio:1`}>
-  {#if src}
+<div class="cover" bind:this={container} style={`border-radius:${radius}; aspect-ratio:1`}>
+  {#if src && srcFor === currentKey}
     <img {src} {alt} loading="lazy" decoding="async" />
   {:else}
     <div class="fallback" aria-hidden="true">

@@ -148,58 +148,85 @@ pub async fn is_cancelled(db: &PgPool, job_id: Uuid) -> Result<bool, AppError> {
     Ok(flag.unwrap_or(false))
 }
 
-pub async fn complete(db: &PgPool, job_id: Uuid, result: Value) -> Result<(), AppError> {
-    sqlx::query(
-        "UPDATE jobs SET status = 'succeeded', result = $2, finished_at = now(),
-                          locked_by = NULL, lease_until = NULL, updated_at = now(),
-                          last_error = NULL
-         WHERE id = $1",
+pub async fn complete(
+    db: &PgPool,
+    job_id: Uuid,
+    worker_id: &str,
+    result: Value,
+) -> Result<Option<String>, AppError> {
+    let status: Option<String> = sqlx::query_scalar(
+        "UPDATE jobs
+         SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'succeeded' END,
+             result = $3,
+             finished_at = now(),
+             locked_by = NULL,
+             lease_until = NULL,
+             updated_at = now(),
+             last_error = CASE WHEN cancel_requested THEN last_error ELSE NULL END
+         WHERE id = $1 AND status = 'running' AND locked_by = $2
+         RETURNING status",
     )
     .bind(job_id)
+    .bind(worker_id)
     .bind(result)
-    .execute(db)
+    .fetch_optional(db)
     .await?;
-    Ok(())
+    Ok(status)
 }
 
 pub async fn fail(
     db: &PgPool,
     job_id: Uuid,
+    worker_id: &str,
     error: &str,
     retry: bool,
 ) -> Result<&'static str, AppError> {
-    let row: Option<(i32, i32)> =
-        sqlx::query_as("SELECT attempts, max_attempts FROM jobs WHERE id = $1")
-            .bind(job_id)
-            .fetch_optional(db)
-            .await?;
+    let row: Option<(i32, i32)> = sqlx::query_as(
+        "SELECT attempts, max_attempts FROM jobs
+         WHERE id = $1 AND status = 'running' AND locked_by = $2",
+    )
+    .bind(job_id)
+    .bind(worker_id)
+    .fetch_optional(db)
+    .await?;
     let Some((attempts, max_attempts)) = row else {
-        return Ok("missing");
+        // Another worker owns the job now (our lease expired); do not touch it.
+        return Ok("lost");
     };
     if retry && attempts < max_attempts {
-        sqlx::query(
+        let res = sqlx::query(
             "UPDATE jobs SET status = 'queued', run_after = now() + make_interval(secs => $2),
                               locked_by = NULL, lease_until = NULL, last_error = $3,
                               updated_at = now()
-             WHERE id = $1",
+             WHERE id = $1 AND status = 'running' AND locked_by = $4",
         )
         .bind(job_id)
         .bind(backoff_secs(attempts) as f64)
         .bind(error)
+        .bind(worker_id)
         .execute(db)
         .await?;
-        Ok("queued")
+        Ok(if res.rows_affected() == 0 {
+            "lost"
+        } else {
+            "queued"
+        })
     } else {
-        sqlx::query(
+        let res = sqlx::query(
             "UPDATE jobs SET status = 'failed', last_error = $2, finished_at = now(),
                               locked_by = NULL, lease_until = NULL, updated_at = now()
-             WHERE id = $1",
+             WHERE id = $1 AND status = 'running' AND locked_by = $3",
         )
         .bind(job_id)
         .bind(error)
+        .bind(worker_id)
         .execute(db)
         .await?;
-        Ok("failed")
+        Ok(if res.rows_affected() == 0 {
+            "lost"
+        } else {
+            "failed"
+        })
     }
 }
 
@@ -217,24 +244,39 @@ pub async fn cancel(db: &PgPool, job_id: Uuid) -> Result<(), AppError> {
     Ok(())
 }
 
-pub async fn mark_cancelled(db: &PgPool, job_id: Uuid) -> Result<(), AppError> {
-    sqlx::query(
+pub async fn mark_cancelled(db: &PgPool, job_id: Uuid, worker_id: &str) -> Result<bool, AppError> {
+    let res = sqlx::query(
         "UPDATE jobs SET status = 'cancelled', finished_at = now(), locked_by = NULL,
                           lease_until = NULL, updated_at = now()
-         WHERE id = $1",
+         WHERE id = $1 AND status = 'running' AND locked_by = $2",
     )
     .bind(job_id)
+    .bind(worker_id)
     .execute(db)
     .await?;
-    Ok(())
+    Ok(res.rows_affected() == 1)
 }
 
-/// Reset jobs whose worker died (lease expired). Returns (requeued, failed).
-pub async fn reap_expired(db: &PgPool) -> Result<(i64, i64), AppError> {
+/// Reset jobs whose worker died (lease expired). Returns
+/// (requeued, failed, cancelled).
+pub async fn reap_expired(db: &PgPool) -> Result<(i64, i64, i64), AppError> {
+    // A cancelled running job must become terminal, never queued: `claim`
+    // only picks `cancel_requested = false` rows, so requeueing it would
+    // strand it forever.
+    let cancelled = sqlx::query(
+        "UPDATE jobs SET status = 'cancelled', finished_at = now(),
+                          locked_by = NULL, lease_until = NULL, updated_at = now()
+         WHERE status = 'running' AND lease_until < now() AND cancel_requested",
+    )
+    .execute(db)
+    .await?
+    .rows_affected() as i64;
+
     let failed = sqlx::query(
         "UPDATE jobs SET status = 'failed', last_error = 'lease expired', finished_at = now(),
                           locked_by = NULL, lease_until = NULL, updated_at = now()
-         WHERE status = 'running' AND lease_until < now() AND attempts >= max_attempts",
+         WHERE status = 'running' AND lease_until < now() AND attempts >= max_attempts
+           AND cancel_requested = false",
     )
     .execute(db)
     .await?
@@ -244,12 +286,13 @@ pub async fn reap_expired(db: &PgPool) -> Result<(i64, i64), AppError> {
         "UPDATE jobs SET status = 'queued', run_after = now() + make_interval(secs => 5),
                           locked_by = NULL, lease_until = NULL, last_error = 'lease expired',
                           updated_at = now()
-         WHERE status = 'running' AND lease_until < now() AND attempts < max_attempts",
+         WHERE status = 'running' AND lease_until < now() AND attempts < max_attempts
+           AND cancel_requested = false",
     )
     .execute(db)
     .await?
     .rows_affected() as i64;
-    Ok((requeued, failed))
+    Ok((requeued, failed, cancelled))
 }
 
 pub async fn get(db: &PgPool, job_id: Uuid) -> Result<Option<JobRow>, AppError> {
@@ -318,6 +361,13 @@ pub async fn enqueue_fetch_audio_once(
     user_id: Option<Uuid>,
     track_id: Uuid,
 ) -> Result<Option<Uuid>, AppError> {
+    let mut tx = db.begin().await?;
+    // Serialize the check-then-insert across workers and processes so two
+    // requests for the same track cannot enqueue two downloads.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(track_id.to_string())
+        .execute(&mut *tx)
+        .await?;
     let existing: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM jobs
          WHERE kind = 'fetch_audio' AND status IN ('queued', 'running')
@@ -325,20 +375,22 @@ pub async fn enqueue_fetch_audio_once(
          LIMIT 1",
     )
     .bind(track_id.to_string())
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
     if existing.is_some() {
+        tx.rollback().await?;
         return Ok(None);
     }
-    let row = enqueue(
-        db,
+    let id = enqueue_tx(
+        &mut tx,
         JobKind::FetchAudio,
         user_id,
         serde_json::json!({ "track_id": track_id }),
         None,
     )
     .await?;
-    Ok(Some(row.id))
+    tx.commit().await?;
+    Ok(Some(id))
 }
 
 /// Cleanup: delete old terminal jobs and their events.

@@ -1,27 +1,74 @@
 <script lang="ts">
-  import { X } from 'lucide-svelte';
+  import { useQueryClient } from '@tanstack/svelte-query';
+  import { ChevronDown, ChevronUp, X } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
-  import { player as playerApi } from '$lib/api/client';
+  import { player as playerApi, playlists as playlistsApi } from '$lib/api/client';
   import { errorMessage } from '$lib/api/errors';
   import { formatDuration } from '$lib/audio/format';
   import { player } from '$lib/stores/player.svelte';
   import { ui } from '$lib/stores/ui.svelte';
 
-  async function jump(index: number) {
-    await playerApi.jump(index).catch((error) => toast.error(errorMessage(error)));
+  const queryClient = useQueryClient();
+  let saveOpen = $state(false);
+  let playlistName = $state('');
+  let saving = $state(false);
+
+  async function jump(orderPos: number) {
+    await playerApi.jump(orderPos).catch((error) => toast.error(errorMessage(error)));
   }
 
-  async function remove(index: number) {
-    await playerApi.remove(index).catch((error) => toast.error(errorMessage(error)));
+  async function remove(itemIndex: number) {
+    await playerApi.remove(itemIndex).catch((error) => toast.error(errorMessage(error)));
+  }
+
+  async function move(from: number, to: number) {
+    if (to < 0 || to >= ordered.length) return;
+    await playerApi.move(from, to).catch((error) => toast.error(errorMessage(error)));
   }
 
   async function clear() {
     await playerApi.clear().catch((error) => toast.error(errorMessage(error)));
   }
 
+  function openSave() {
+    playlistName = '';
+    saveOpen = true;
+  }
+
+  function closeSave() {
+    saveOpen = false;
+    playlistName = '';
+  }
+
+  async function saveAsPlaylist() {
+    const name = playlistName.trim();
+    if (!name || saving) return;
+    const trackIds = ordered.map((row) => row.item.track_id);
+    if (trackIds.length === 0) return;
+
+    saving = true;
+    try {
+      const created = await playlistsApi.create({ name });
+      for (let offset = 0; offset < trackIds.length; offset += 500) {
+        await playlistsApi.addTracks(created.id, trackIds.slice(offset, offset + 500));
+      }
+      toast.success(
+        `Saved ${trackIds.length} ${trackIds.length === 1 ? 'track' : 'tracks'} to ${name}`
+      );
+      void queryClient.invalidateQueries({ queryKey: ['playlists'] });
+      closeSave();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      saving = false;
+    }
+  }
+
   const ordered = $derived(
-    player.order.map((index) => ({ index, item: player.queue[index] })).filter((row) => row.item)
+    player.order
+      .map((itemIndex, orderPos) => ({ itemIndex, orderPos, item: player.queue[itemIndex] }))
+      .filter((row) => row.item)
   );
 </script>
 
@@ -33,6 +80,7 @@
         <h3>Queue</h3>
       </div>
       <div class="actions">
+        <button class="text" onclick={openSave} disabled={ordered.length === 0}>Save</button>
         <button class="text" onclick={clear}>Clear</button>
         <button class="icon" onclick={() => (ui.queueOpen = false)} aria-label="Close queue"
           ><X size={16} /></button
@@ -40,19 +88,60 @@
       </div>
     </header>
 
+    {#if saveOpen}
+      <form
+        class="save-form"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void saveAsPlaylist();
+        }}
+      >
+        <input
+          bind:value={playlistName}
+          placeholder="Playlist name"
+          aria-label="Playlist name"
+          disabled={saving}
+        />
+        <button class="text" type="submit" disabled={saving || !playlistName.trim()}>
+          {saving ? 'Saving…' : 'Create'}
+        </button>
+        <button class="text" type="button" onclick={closeSave} disabled={saving}>Cancel</button>
+      </form>
+    {/if}
+
     {#if ordered.length === 0}
       <p class="empty">The queue is empty.</p>
     {:else}
       <ol>
-        {#each ordered as row (row.index)}
-          <li class:current={player.current === row.index}>
-            <button class="item" onclick={() => jump(row.index)}>
+        {#each ordered as row (row.itemIndex)}
+          <li class:current={player.current === row.itemIndex}>
+            <div class="moves">
+              <button
+                class="move"
+                onclick={() => move(row.orderPos, row.orderPos - 1)}
+                disabled={row.orderPos === 0}
+                aria-label="Move up"
+              >
+                <ChevronUp size={12} />
+              </button>
+              <button
+                class="move"
+                onclick={() => move(row.orderPos, row.orderPos + 1)}
+                disabled={row.orderPos === ordered.length - 1}
+                aria-label="Move down"
+              >
+                <ChevronDown size={12} />
+              </button>
+            </div>
+            <button class="item" onclick={() => jump(row.orderPos)}>
               <span class="title">{row.item.title}</span>
               <span class="sub">{row.item.artist || 'Unknown artist'}</span>
             </button>
             <span class="duration tabular">{formatDuration(row.item.duration_ms)}</span>
-            <button class="remove" onclick={() => remove(row.index)} aria-label="Remove from queue"
-              ><X size={13} /></button
+            <button
+              class="remove"
+              onclick={() => remove(row.itemIndex)}
+              aria-label="Remove from queue"><X size={13} /></button
             >
           </li>
         {/each}
@@ -107,6 +196,11 @@
     font-size: 12px;
     cursor: pointer;
   }
+  .text:disabled {
+    color: var(--text-faint);
+    cursor: default;
+    opacity: 0.7;
+  }
   .icon {
     background: none;
     border: 0;
@@ -121,6 +215,28 @@
   .icon:hover {
     background: var(--surface-2);
     color: var(--text);
+  }
+  .save-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .save-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface-2);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .save-form input:focus {
+    border-color: var(--border-strong);
   }
   ol {
     list-style: none;
@@ -142,6 +258,31 @@
   }
   li.current .title {
     color: var(--accent);
+  }
+  .moves {
+    display: grid;
+    gap: 1px;
+    flex: none;
+  }
+  .move {
+    width: 20px;
+    height: 16px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--text-faint);
+    cursor: pointer;
+  }
+  .move:hover:not(:disabled) {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+  .move:disabled {
+    opacity: 0.3;
+    cursor: default;
   }
   .item {
     flex: 1;
@@ -181,7 +322,8 @@
     display: grid;
     place-items: center;
   }
-  li:hover .remove {
+  li:hover .remove,
+  .remove:focus-visible {
     opacity: 1;
   }
   .empty {

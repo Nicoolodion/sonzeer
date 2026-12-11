@@ -31,9 +31,16 @@
       const target = event.target as HTMLElement | null;
       const typing =
         target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
       if (typing) return;
       if (event.code === 'Space') {
+        const inControl = target?.closest?.(
+          'button, a, [role="button"], [role="menuitem"], [contenteditable="true"]'
+        );
+        if (inControl) return;
         event.preventDefault();
         void import('$lib/api/client').then(({ player }) => player.toggle().catch(() => {}));
       }

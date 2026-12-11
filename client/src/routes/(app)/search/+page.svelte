@@ -2,7 +2,7 @@
   import { page } from '$app/state';
   import { useQueryClient } from '@tanstack/svelte-query';
   import { createQuery } from '@tanstack/svelte-query';
-  import { onMount } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { Plus, Search, Sparkles } from 'lucide-svelte';
   import { toast } from 'svelte-sonner';
 
@@ -22,24 +22,31 @@
   const profileId = $derived(profile.profile?.id ?? '');
   const queryClient = useQueryClient();
 
-  let q = $state('');
+  const initialQ = page.url.searchParams.get('q') ?? '';
+  let q = $state(initialQ);
+  let debounced = $state(initialQ.trim());
   let mode = $state<'library' | 'all'>('all');
-
-  onMount(() => {
-    q = page.url.searchParams.get('q') ?? '';
-    debounced = q;
-  });
-  let debounced = $state('');
   let previews = $state<Record<string, Preview>>({});
   let saved = $state<Record<string, boolean>>({});
   let busy = $state<Record<string, boolean>>({});
   type AnchorRect = { left: number; right: number; top: number; bottom: number };
   let picker = $state<{ anchor: AnchorRect; track: Track } | null>(null);
 
+  // Adopt external navigation (TopBar, history) without writing the value we
+  // just derived back into the URL.
+  let lastUrlQ = initialQ;
+  $effect(() => {
+    const urlQ = page.url.searchParams.get('q') ?? '';
+    if (urlQ === lastUrlQ) return;
+    lastUrlQ = urlQ;
+    if (urlQ !== untrack(() => q.trim())) q = urlQ;
+    debounced = urlQ.trim();
+  });
+
   $effect(() => {
     const next = q.trim();
     const timer = setTimeout(() => {
-      if (next.length >= 2) debounced = next;
+      debounced = next;
       const current = page.url.searchParams.get('q') ?? '';
       if (next !== current) {
         const url = new URL(page.url);
@@ -52,6 +59,43 @@
   });
 
   const enabled = $derived(debounced.trim().length >= 2);
+
+  let destroyed = false;
+  let playbackLoop: AbortController | null = null;
+
+  function beginPlayback(): AbortController {
+    playbackLoop?.abort();
+    const controller = new AbortController();
+    playbackLoop = controller;
+    return controller;
+  }
+
+  function loopActive(controller: AbortController): boolean {
+    return !destroyed && !controller.signal.aborted;
+  }
+
+  function delay(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = () => {
+        if (timer) clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      timer = setTimeout(finish, ms);
+      signal.addEventListener('abort', finish, { once: true });
+    });
+  }
+
+  onDestroy(() => {
+    destroyed = true;
+    playbackLoop?.abort();
+    playbackLoop = null;
+  });
 
   const local = createQuery(() => ({
     queryKey: qk.search(profileId, debounced),
@@ -66,6 +110,9 @@
 
   async function startPreview(candidate: RemoteTrack) {
     const key = `${candidate.artist}::${candidate.title}`;
+    // Every new playback request invalidates earlier polling loops so a slow
+    // preview can never start playing after the user picked something else.
+    const controller = beginPlayback();
     const active = player.item;
     // The same preview is already loaded: toggle instead of restarting it.
     if (
@@ -75,59 +122,83 @@
       active.artist === candidate.artist
     ) {
       await playerApi.toggle().catch((error) => toast.error(errorMessage(error)));
+      if (playbackLoop === controller) playbackLoop = null;
       return;
     }
     busy = { ...busy, [key]: true };
     try {
       const track = await catalog.resolve(candidate);
+      if (!loopActive(controller)) return;
       const preview = await catalog.createPreview(track.id);
+      if (!loopActive(controller)) return;
       previews = { ...previews, [track.id]: preview };
       if (preview.status === 'ready') {
         await playerApi.setQueue([previewQueueItem(track, preview)], 0, true);
+        if (!loopActive(controller)) return;
         toast.success('Preview ready');
       } else if (preview.status === 'queued') {
         toast.info('Preparing a preview…');
-        void watchPreview(track, preview.id);
+        void watchPreview(track, preview.id, controller);
       } else {
         toast.error(`Preview ${preview.status}`);
       }
     } catch (error) {
-      toast.error(errorMessage(error));
+      if (loopActive(controller)) toast.error(errorMessage(error));
     } finally {
       busy = { ...busy, [key]: false };
     }
   }
 
-  async function watchPreview(track: Track, previewId: string) {
-    for (let attempt = 0; attempt < 90; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      try {
-        const preview = await catalog.preview(previewId);
-        previews = { ...previews, [track.id]: preview };
-        if (preview.status === 'ready') {
-          await playerApi.setQueue([previewQueueItem(track, preview)], 0, true);
-          toast.success('Preview ready');
+  async function watchPreview(track: Track, previewId: string, controller: AbortController) {
+    try {
+      for (let attempt = 0; attempt < 90; attempt += 1) {
+        await delay(2000, controller.signal);
+        if (!loopActive(controller)) return;
+        try {
+          const preview = await catalog.preview(previewId);
+          if (!loopActive(controller)) return;
+          previews = { ...previews, [track.id]: preview };
+          if (preview.status === 'ready') {
+            // Something else may have started playing while the preview was
+            // being prepared; never replace it with a stale preview.
+            const current = player.item;
+            if (current && !(current.source === 'preview' && current.track_id === track.id)) {
+              return;
+            }
+            await playerApi.setQueue([previewQueueItem(track, preview)], 0, true);
+            if (!loopActive(controller)) return;
+            toast.success('Preview ready');
+            return;
+          }
+          if (preview.status === 'failed' || preview.status === 'expired') {
+            toast.error(`Preview ${preview.status}`);
+            return;
+          }
+        } catch {
           return;
         }
-        if (preview.status === 'failed' || preview.status === 'expired') {
-          toast.error(`Preview ${preview.status}`);
-          return;
-        }
-      } catch {
-        return;
       }
+    } finally {
+      if (playbackLoop === controller) playbackLoop = null;
     }
   }
 
-  async function waitForAvailability(trackId: string, timeoutMs = 25_000): Promise<boolean> {
+  async function waitForAvailability(
+    trackId: string,
+    controller: AbortController,
+    timeoutMs = 25_000
+  ): Promise<boolean> {
     const started = Date.now();
     while (Date.now() - started < timeoutMs) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await delay(1500, controller.signal);
+      if (!loopActive(controller)) return false;
       try {
         const detail = await catalog.track(trackId);
+        if (!loopActive(controller)) return false;
         if (detail.available) return true;
       } catch {
         // keep waiting; the promotion may still be running
+        if (!loopActive(controller)) return false;
       }
     }
     return false;
@@ -167,13 +238,22 @@
     const active = player.item;
     if (!active || active.track_id !== track.id || active.source !== 'preview') return;
     const position = player.position;
-    // The promotion job moves the file; wait until the library variant is
-    // ready before switching the stream, otherwise the engine would get a
-    // 409 audio_not_ready.
-    const ready = track.available || (await waitForAvailability(track.id));
-    if (ready) {
+    const controller = beginPlayback();
+    try {
+      // The promotion job moves the file; wait until the library variant is
+      // ready before switching the stream, otherwise the engine would get a
+      // 409 audio_not_ready.
+      const ready = track.available || (await waitForAvailability(track.id, controller));
+      if (!ready || !loopActive(controller)) return;
+      const current = player.item;
+      if (!current || current.track_id !== track.id || current.source !== 'preview') return;
       await playerApi.setQueue([toQueueItem(track)], 0, true);
+      if (!loopActive(controller)) return;
       await playerApi.seek(position);
+    } catch (error) {
+      if (loopActive(controller)) toast.error(errorMessage(error));
+    } finally {
+      if (playbackLoop === controller) playbackLoop = null;
     }
   }
 </script>

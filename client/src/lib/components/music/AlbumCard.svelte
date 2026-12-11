@@ -6,7 +6,7 @@
 </script>
 
 <a class="card" href={`/albums/${album.id}`}>
-  <Cover kind="album" id={album.id} size={512} alt={album.title} />
+  <Cover kind="album" id={album.id} size={256} alt={album.title} />
   <p class="title">{album.title}</p>
   <p class="sub">
     {album.artist ?? 'Unknown artist'}{album.release_year ? ` · ${album.release_year}` : ''}

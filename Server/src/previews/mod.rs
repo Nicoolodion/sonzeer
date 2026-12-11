@@ -104,19 +104,53 @@ pub async fn create_preview(
     .fetch_optional(&state.db)
     .await?;
 
+    // An expired, unpromoted preview still occupies the partial unique index
+    // (user_id, track_id) WHERE promoted_at IS NULL. Remove it first, then
+    // insert defensively so concurrent requests cannot surface a 500.
     sqlx::query(
+        "DELETE FROM previews
+         WHERE user_id = $1 AND track_id = $2 AND promoted_at IS NULL AND expires_at <= now()",
+    )
+    .bind(user.id)
+    .bind(track_id)
+    .execute(&state.db)
+    .await?;
+
+    let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO previews (id, user_id, track_id, audio_file_id, expires_at)
-         VALUES ($1, $2, $3, $4, $5)",
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (user_id, track_id) WHERE promoted_at IS NULL DO NOTHING
+         RETURNING id",
     )
     .bind(preview_id)
     .bind(user.id)
     .bind(track_id)
     .bind(existing_audio)
     .bind(expires_at)
-    .execute(&state.db)
+    .fetch_optional(&state.db)
     .await?;
 
-    if existing_audio.is_none() {
+    let (preview_id, created) = match inserted {
+        Some(id) => (id, true),
+        None => {
+            // Another request won the race; reuse its active preview.
+            let id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM previews
+                 WHERE user_id = $1 AND track_id = $2 AND promoted_at IS NULL
+                 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(user.id)
+            .bind(track_id)
+            .fetch_optional(&state.db)
+            .await?;
+            let id = id.ok_or_else(|| {
+                AppError::conflict("conflict", "Could not create the preview; retry")
+            })?;
+            (id, false)
+        }
+    };
+
+    if created && existing_audio.is_none() {
         queue::enqueue(
             &state.db,
             JobKind::FetchPreview,
